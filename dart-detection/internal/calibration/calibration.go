@@ -3,9 +3,9 @@
 package calibration
 
 import (
-	"dart-detection-golang/internal/config"
-	"dart-detection-golang/internal/targetdetection"
-	"dart-detection-golang/internal/types"
+	"dart-detection/internal/config"
+	"dart-detection/internal/targetdetection"
+	"dart-detection/internal/types"
 )
 
 // Homography represents the planar transform from one camera's pixel

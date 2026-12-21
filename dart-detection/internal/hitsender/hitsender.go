@@ -6,8 +6,8 @@ package hitsender
 import (
 	"context"
 
-	"dart-detection-golang/internal/config"
-	"dart-detection-golang/internal/types"
+	"dart-detection/internal/config"
+	"dart-detection/internal/types"
 )
 
 // Sender posts dart hit events to dart-backend's POST /api/dart-hit.

@@ -7,8 +7,8 @@
 package hitdetection
 
 import (
-	"dart-detection-golang/internal/config"
-	"dart-detection-golang/internal/types"
+	"dart-detection/internal/config"
+	"dart-detection/internal/types"
 )
 
 // CameraDetector tracks hit-detection state for a single camera's frame

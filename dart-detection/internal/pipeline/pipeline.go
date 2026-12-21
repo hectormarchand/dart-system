@@ -11,15 +11,15 @@ import (
 	"os/signal"
 	"syscall"
 
-	"dart-detection-golang/internal/calibration"
-	"dart-detection-golang/internal/camera"
-	"dart-detection-golang/internal/config"
-	"dart-detection-golang/internal/hitdetection"
-	"dart-detection-golang/internal/hitsender"
-	"dart-detection-golang/internal/streaming"
-	"dart-detection-golang/internal/targetdetection"
-	"dart-detection-golang/internal/triangulation"
-	"dart-detection-golang/internal/types"
+	"dart-detection/internal/calibration"
+	"dart-detection/internal/camera"
+	"dart-detection/internal/config"
+	"dart-detection/internal/hitdetection"
+	"dart-detection/internal/hitsender"
+	"dart-detection/internal/streaming"
+	"dart-detection/internal/targetdetection"
+	"dart-detection/internal/triangulation"
+	"dart-detection/internal/types"
 )
 
 // Pipeline is the top-level orchestrator: it reads frames from the camera

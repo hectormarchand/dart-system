@@ -5,7 +5,7 @@ package types
 import (
 	"time"
 
-	"dart-detection-golang/internal/config"
+	"dart-detection/internal/config"
 	"gocv.io/x/gocv"
 )
 

@@ -4,7 +4,7 @@ WORKDIR /build
 
 COPY dart-frontend/package*.json .
 
-RUN npm ci --prefer-offline --only=production --silent
+RUN npm ci --prefer-offline --silent
 
 COPY dart-frontend/ ./
 

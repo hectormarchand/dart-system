@@ -23,10 +23,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-go@v5
         with:
-          node-version: 24.3.0
-      - run: npm ci
-        working-directory: dart-backend
-      - run: npm run build:prod
-        working-directory: dart-backend
+          go-version-file: dart-backend-golang/go.mod
+      - run: go vet ./...
+        working-directory: dart-backend-golang
+      - run: go build ./...
+        working-directory: dart-backend-golang

@@ -8,7 +8,7 @@ RUN go mod download
 
 COPY . ./
 
-RUN CGO_ENABLED=0 go build -C dart-backend-golang/ -o dart-backend
+RUN CGO_ENABLED=0 go build -C dart-backend-golang/ -o /build/dart-backend
 
 FROM gcr.io/distroless/static-debian13:nonroot
 

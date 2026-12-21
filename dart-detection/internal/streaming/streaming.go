@@ -4,8 +4,8 @@
 package streaming
 
 import (
-	"dart-detection-golang/internal/config"
-	"dart-detection-golang/internal/types"
+	"dart-detection/internal/config"
+	"dart-detection/internal/types"
 )
 
 // Server exposes live camera frames to external consumers.

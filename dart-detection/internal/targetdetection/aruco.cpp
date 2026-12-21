@@ -56,4 +56,11 @@ extern "C"
         free(markers.ids);
         free(markers.corners);
     }
+
+    void Aruco_GenerateMarker(Mat mat, int dictionaryId, int id, int sidePixels)
+    {
+        cv::Mat *image = static_cast<cv::Mat *>(mat);
+        cv::Ptr<cv::aruco::Dictionary> dictionary = cv::aruco::getPredefinedDictionary(dictionaryId);
+        cv::aruco::drawMarker(dictionary, id, sidePixels, *image);
+    }
 }

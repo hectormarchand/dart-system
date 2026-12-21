@@ -1,8 +1,8 @@
 package main
 
 import (
-	"dart-detection-golang/internal/config"
-	"dart-detection-golang/internal/pipeline"
+	"dart-detection/internal/config"
+	"dart-detection/internal/pipeline"
 )
 
 func main() {

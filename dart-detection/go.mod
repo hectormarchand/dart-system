@@ -1,4 +1,4 @@
-module dart-detection-golang
+module dart-detection
 
 go 1.27.2
 

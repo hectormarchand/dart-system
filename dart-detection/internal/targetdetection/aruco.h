@@ -24,6 +24,12 @@ typedef struct ArucoMarkers
 ArucoMarkers Aruco_DetectMarkers(Mat mat, int dictionaryId);
 void ArucoMarkers_Close(ArucoMarkers markers);
 
+// Aruco_GenerateMarker renders marker `id` from `dictionaryId` into `mat`
+// as a sidePixels x sidePixels grayscale image. Test-only: used to build
+// synthetic fixtures for Aruco_DetectMarkers rather than by the detection
+// pipeline itself.
+void Aruco_GenerateMarker(Mat mat, int dictionaryId, int id, int sidePixels);
+
 #ifdef __cplusplus
 }
 #endif

@@ -4,9 +4,9 @@
 package triangulation
 
 import (
-	"dart-detection-golang/internal/calibration"
-	"dart-detection-golang/internal/config"
-	"dart-detection-golang/internal/types"
+	"dart-detection/internal/calibration"
+	"dart-detection/internal/config"
+	"dart-detection/internal/types"
 )
 
 // Aggregator buffers CandidateHit reports and groups the ones that belong

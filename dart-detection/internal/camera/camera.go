@@ -6,8 +6,8 @@ package camera
 import (
 	"context"
 
-	"dart-detection-golang/internal/config"
-	"dart-detection-golang/internal/types"
+	"dart-detection/internal/config"
+	"dart-detection/internal/types"
 )
 
 // Camera reads frames from a single physical (or simulated) video source.

@@ -13,8 +13,8 @@ services:
 
   backend:
     build:
-      context: ../../dart-backend/
-      dockerfile: Dockerfile.prod
+      context: ../..
+      dockerfile: docker/rasp/backend/Dockerfile
     container_name: dart-system-backend-prod
     restart: unless-stopped
     environment:
@@ -24,8 +24,8 @@ services:
 
   frontend:
     build:
-      context: ../../dart-frontend/
-      dockerfile: docker/Dockerfile.prod
+      context: ../..
+      dockerfile: docker/rasp/frontend/Dockerfile
     container_name: dart-system-frontend-prod
     restart: unless-stopped
     ports:
@@ -35,7 +35,7 @@ services:
 
   detection:
     build:
-      context: ../../dart-detection
+      context: ../../dart-detection-old
       dockerfile: Dockerfile.prod
     container_name: dart-system-detection-prod
     restart: unless-stopped

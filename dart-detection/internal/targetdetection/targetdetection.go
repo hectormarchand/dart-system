@@ -27,8 +27,8 @@ import (
 	"fmt"
 	"unsafe"
 
-	"dart-detection-golang/internal/config"
-	"dart-detection-golang/internal/types"
+	"dart-detection/internal/config"
+	"dart-detection/internal/types"
 )
 
 // arucoDictionary4x4_50 matches OpenCV's cv::aruco::DICT_4X4_50. 4x4
