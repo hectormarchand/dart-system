@@ -13,9 +13,9 @@ import (
 	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
 
-	"dart-backend-golang/internal/gamebusiness"
-	"dart-backend-golang/internal/sse"
-	"dart-backend-golang/internal/types"
+	"dart-backend/internal/gamebusiness"
+	"dart-backend/internal/sse"
+	"dart-backend/internal/types"
 )
 
 var ErrInvalidGameType = errors.New("invalid game type")

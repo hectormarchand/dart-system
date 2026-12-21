@@ -14,9 +14,9 @@ import (
 	"dart-detection/internal/types"
 )
 
-// wireDartHit mirrors dart-backend-golang's types.DartHitDto -- the actual
+// wireDartHit mirrors dart-backend's types.DartHitDto -- the actual
 // wire contract of POST /api/dart-hit (see
-// dart-backend-golang/internal/types and dart-hit-faker/main.go, which
+// dart-backend/internal/types and dart-hit-faker/main.go, which
 // stands in for this very sender against the real backend). DartHitEvent
 // only carries a board-space (x, y) Position, so Send is expected to
 // convert it to this polar {r, theta, estimatedPoints} shape before

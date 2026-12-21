@@ -6,11 +6,11 @@ import (
 	"net/http"
 	"os"
 
-	"dart-backend-golang/internal/darthit"
-	"dart-backend-golang/internal/game"
-	"dart-backend-golang/internal/gamebusiness"
-	"dart-backend-golang/internal/mongodb"
-	"dart-backend-golang/internal/stream"
+	"dart-backend/internal/darthit"
+	"dart-backend/internal/game"
+	"dart-backend/internal/gamebusiness"
+	"dart-backend/internal/mongodb"
+	"dart-backend/internal/stream"
 )
 
 func main() {

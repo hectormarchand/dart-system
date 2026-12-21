@@ -4,12 +4,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-Dart-system is a physical dartboard automation project. Target stack:
+Dart-system is a physical dartboard automation project:
 
-- **dart-frontend** — Vue 3 + TypeScript + PrimeVue (done, kept as is).
-- **dart-backend-golang** — Go (`net/http` + MongoDB driver). Replaces the former Node/h3 backend (deleted).
-- **dart-detection** — Go + gocv/OpenCV. Replaces the C++ module, kept as `dart-detection-old` until the Go
-  module reaches parity.
+- **dart-frontend** — Vue 3 + TypeScript + PrimeVue.
+- **dart-backend** — Go (`net/http` + MongoDB driver).
+- **dart-detection** — Go + gocv/OpenCV.
 
 Data flow: detection → `POST /api/dart-hit` → backend (persists hit, scores via `gamebusiness`) → SSE →
 frontend. Camera frames: detection → `POST /api/stream/cameras` (multipart `left`/`front`/`right`) → backend
@@ -19,9 +18,8 @@ frontend. Camera frames: detection → `POST /api/stream/cameras` (multipart `le
 
 ```
 dart-frontend/          Vue 3 SPA (game UI, calibration UI)
-dart-backend-golang/    Go REST API + SSE + MJPEG relay + MongoDB
-dart-detection/         Go rewrite of detection (skeleton, mostly stubs)
-dart-detection-old/     legacy C++ detection (reference only, still wired in docker/rasp)
+dart-backend/           Go REST API + SSE + MJPEG relay + MongoDB
+dart-detection/         Go detection (skeleton, mostly stubs)
 dart-hit-faker/         Go tool POSTing random hits every 5s, to test without cameras
 docker/local/           docker-compose for local dev (Mongo only)
 docker/rasp/            compose + Dockerfiles for the Raspberry Pi deployment
@@ -32,7 +30,7 @@ deploy-to-rasp.sh       builds and deploys the rasp stack to a remote Docker hos
 
 Start Mongo first: `docker compose -f docker/local/docker-compose.yml up -d` (repo root).
 
-### dart-backend-golang
+### dart-backend
 
 ```bash
 go run .            # env: mongodbUrl (default mongodb://dart:d4rt@127.0.0.1:27017, db "dart"), port (default 3000)
@@ -115,8 +113,7 @@ motion/settle state machine) → `triangulation.Aggregator` (merges candidates a
 `docker/rasp/docker-compose.yml` runs `mongo`, `backend`, `frontend`, `detection` on the Pi, cameras bind-mounted
 at `/dev/video-dart-{left,front,right}` (udev rules on the Pi), frontend on port 80. `deploy-to-rasp.sh` uses a
 `rasp` Docker context on `192.168.1.24:2375`. `backend` and `frontend` build from the repo root with the
-Dockerfiles in `docker/rasp/` (root `.dockerignore` keeps `node_modules`/`.git` out of the context); `detection`
-still builds the C++ module (see TODO).
+Dockerfiles in `docker/rasp/` (root `.dockerignore` keeps `node_modules`/`.git` out of the context).
 
 ## TODO
 
@@ -128,7 +125,7 @@ still builds the C++ module (see TODO).
 - [ ] UI to fix a score (`fix-score`), once the backend supports it.
 - [ ] v2: patch a specific hit (wrong estimated points), undo hit by hit (false dart detected).
 
-### dart-backend-golang
+### dart-backend
 
 - [ ] Implement `fix-score` in `game.Service.PatchGame`.
 - [ ] Unit tests for `gamebusiness` (bust, turn order, winner).
@@ -140,11 +137,10 @@ still builds the C++ module (see TODO).
 - [ ] Port `targetdetection/aruco.cpp` to the OpenCV ≥ 4.7 aruco API (system has 4.10) so the module compiles.
 - [ ] Implement the stubs, guided by the existing tests: `config.Load`, `camera`, `calibration`, `hitdetection`
       (+ `state`), `triangulation`, `hitsender`, `streaming`.
-- [ ] `streaming`: push frames to the backend's `POST /api/stream/cameras` (what the C++ did and what the frontend
-      consumes) rather than running a separate server.
+- [ ] `streaming`: push frames to the backend's `POST /api/stream/cameras` (what the frontend consumes) rather
+      than running a separate server.
 - [ ] Compute r/theta + estimated points of the hit (backend `DartHitDto`).
 - [ ] Periodic recalibration (every 1s the first minute, then every 5s) instead of calibrating once.
-- [ ] `Dockerfile` in `docker/rasp/detection/` + switch the compose `detection` service to the Go module.
+- [ ] `Dockerfile` in `docker/rasp/detection/` + point the compose `detection` service at it.
 - [ ] Add to CI (needs OpenCV in the runner).
 - [ ] Untrack the stale committed binary `dart-detection/dart-detection-golang`.
-- [ ] Once at parity: delete `dart-detection-old/` (C++).

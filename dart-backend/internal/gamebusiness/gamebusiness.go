@@ -3,7 +3,7 @@
 // can be reused by both the game and dart-hit services.
 package gamebusiness
 
-import "dart-backend-golang/internal/types"
+import "dart-backend/internal/types"
 
 const (
 	throwsPerRound = 3

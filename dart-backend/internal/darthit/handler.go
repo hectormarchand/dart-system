@@ -4,9 +4,9 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"dart-backend-golang/internal/httpx"
-	"dart-backend-golang/internal/sse"
-	"dart-backend-golang/internal/types"
+	"dart-backend/internal/httpx"
+	"dart-backend/internal/sse"
+	"dart-backend/internal/types"
 )
 
 const routePrefix = "/api/dart-hit"

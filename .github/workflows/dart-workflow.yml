@@ -25,8 +25,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version-file: dart-backend-golang/go.mod
+          go-version-file: dart-backend/go.mod
       - run: go vet ./...
-        working-directory: dart-backend-golang
+        working-directory: dart-backend
       - run: go build ./...
-        working-directory: dart-backend-golang
+        working-directory: dart-backend

@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"time"
 
-	"dart-backend-golang/internal/httpx"
+	"dart-backend/internal/httpx"
 )
 
 const (

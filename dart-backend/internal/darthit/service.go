@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"log"
 
-	"dart-backend-golang/internal/game"
-	"dart-backend-golang/internal/gamebusiness"
-	"dart-backend-golang/internal/sse"
-	"dart-backend-golang/internal/types"
+	"dart-backend/internal/game"
+	"dart-backend/internal/gamebusiness"
+	"dart-backend/internal/sse"
+	"dart-backend/internal/types"
 )
 
 type Service struct {

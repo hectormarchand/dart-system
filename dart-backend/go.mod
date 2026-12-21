@@ -1,4 +1,4 @@
-module dart-backend-golang
+module dart-backend
 
 go 1.27.2
 
