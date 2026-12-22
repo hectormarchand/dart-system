@@ -21,8 +21,8 @@ services:
 
   detection:
     build:
-      context: ../../dart-detection-old
-      dockerfile: Dockerfile.prod
+      context: ../..
+      dockerfile: docker/rasp/detection/Dockerfile
     container_name: dart-system-detection-prod
     restart: unless-stopped
     environment:

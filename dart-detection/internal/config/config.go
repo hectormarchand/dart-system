@@ -29,12 +29,25 @@ type Config struct {
 	// CameraDevices maps each camera to its video device path.
 	CameraDevices map[CameraID]string
 
+	// Capture is the size and frame rate requested from every camera.
+	Capture CaptureConfig
+
+	// StreamAddr is where the MJPEG camera streams are served (GET /stream/{camera}).
+	StreamAddr string
+
 	// TwentyDirection is, per camera, the image direction of the 20 segment
 	// from the board centre (fixed by how the camera is mounted).
 	TwentyDirection map[CameraID]image.Point
 
 	// Hit detector tuning.
 	HitDetector HitDetectorConfig
+}
+
+// CaptureConfig is the video format requested from the cameras; a camera that
+// can't do it delivers its closest mode, and FPS is also enforced in software.
+type CaptureConfig struct {
+	Width, Height int
+	FPS           float64
 }
 
 // HitDetectorConfig holds the tunable thresholds for the per-camera
@@ -64,6 +77,9 @@ func Load() Config {
 			CameraTop:   "/dev/video-dart-top",
 			CameraRight: "/dev/video-dart-right",
 		},
+		// Lowest rate that still looks like video, to spare the Pi's CPU.
+		Capture:    CaptureConfig{Width: 800, Height: 600, FPS: 23},
+		StreamAddr: getEnv("STREAM_ADDR", ":8080"),
 		TwentyDirection: map[CameraID]image.Point{
 			CameraLeft:  image.Pt(1, 0),  // 20 is the rightmost red double
 			CameraTop:   image.Pt(0, -1), // 20 is the topmost red double

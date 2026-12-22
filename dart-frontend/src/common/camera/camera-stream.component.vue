@@ -8,7 +8,8 @@ const props = defineProps({
   },
 })
 
-const cameraStreamUrl = `/api/stream/${props.camera}-camera`
+// MJPEG served by dart-detection itself (proxied by vite in dev, nginx on the Pi).
+const cameraStreamUrl = `/stream/${props.camera}`
 </script>
 
 <template>

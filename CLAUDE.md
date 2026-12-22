@@ -51,7 +51,7 @@ Technical:
 ```
 dart-frontend/          Vue 3 SPA (game UI, camera views)
 dart-backend/           Go REST API + SSE + MJPEG relay + SQLite
-dart-detection/         Go detection (camera + streaming still stubs)
+dart-detection/         Go detection (cameras, calibration, hit detection, MJPEG streams)
 dart-detection/testdata/  image cases for the detection tests (see its README.md)
 dart-hit-faker/         Go tool POSTing random hits every 5s, to test without cameras
 docker/rasp/            compose + Dockerfiles for the Raspberry Pi deployment
@@ -72,11 +72,14 @@ go vet ./... && go test ./...
 ```bash
 go vet ./...
 go test ./...
-go run .
+go run .            # env: BACKEND_URL (default http://localhost:3000), STREAM_ADDR (default :8080)
+CAMERA_DEVICE=/dev/video0 go test ./internal/camera/ -run RealDevice -v   # check a real camera
 ```
 
 cgo + OpenCV 4.10 via pkg-config, `gocv` `v0.39.0` (the last release targeting 4.10; move both together).
-`camera` and `streaming` are still `panic("not implemented")` stubs, so their tests fail and `go run .` panics.
+`go run .` needs at least 2 of `/dev/video-dart-{left,top,right}` (udev symlinks), otherwise it exits. The
+real-camera test leaves that camera's exposure locked: reset it with
+`v4l2-ctl -d /dev/video0 -c auto_exposure=3,exposure_dynamic_framerate=1,white_balance_automatic=1`.
 
 Board detection and calibration are tested on the photos of `testdata/target-detection/`:
 `go test ./internal/targetdetection/ ./internal/triangulation/ -run 'TestDetect|TestCalibrateOnBoardPhotos' -v`.
@@ -103,7 +106,8 @@ BACKEND_URL=http://localhost:3000 go run .
 ### CI
 
 `.github/workflows/dart-workflow.yml` (push to `main`/`develop`, PRs into `main`) builds the frontend
-(`npm run build`) and the backend (`go vet`, `go build`, `go test`). dart-detection is not built in CI.
+(`npm run build`), the backend and dart-detection (`go vet`, `go build`, `go test`; detection in a
+`golang:1.27.2-trixie` container with `libopencv-dev`, Debian trixie having OpenCV 4.10).
 
 ## Architecture notes
 
@@ -112,8 +116,8 @@ Hits: detection → `POST /api/dart-hit` `{x, y}` (mm from the board centre, x r
 Calibration status: detection → `POST /api/calibration` `{left, top, right}` (booleans; at start-up, on change and
 every 10 s) → backend keeps the last one (all false until detection reports) → SSE `GET /api/calibration/stream`
 → frontend banner (red while a camera isn't calibrated, green for 3 s once all are).
-Camera frames: detection → `POST /api/stream/cameras` → backend → MJPEG `GET /api/stream/{left,top,right}-camera`
-(target: served by detection directly, see TODO).
+Camera streams: frontend `<img src="/stream/{left,top,right}">` → vite proxy (dev) / nginx (Pi) → detection's
+MJPEG server on `:8080`. The backend `stream/` relay is now unused (see TODO).
 
 ### Backend (Go)
 
@@ -150,6 +154,12 @@ a camera's frames are first used to calibrate it (until it succeeds), then go to
   too small → ignored, too big → new reference (darts removed).
 - `triangulation` — `Aggregator` groups one candidate per camera (all cameras, or ≥ 2 once the window passes
   via `Flush`); `Combine` projects each axis on the board plane and returns their least-squares intersection.
+- `camera` — one goroutine per V4L2 camera (gocv), merged into `Manager.Frames`. Asks 800×600 MJPEG at 23 fps
+  (`config.Capture`; a camera without that mode gives its closest one, logged), skips extra frames without
+  decoding them, disables dynamic framerate, then locks exposure/white balance/focus after a 2 s warm-up
+  (`ioctl` `VIDIOC_S_CTRL`). A camera that fails to open is skipped; fewer than 2 → exit.
+- `streaming` — `GET /stream/{camera}` MJPEG; JPEG encoded only while that camera has a viewer, slow viewers
+  drop frames. The pipeline closes each frame's `Mat` after detection and streaming.
 - `hitsender` — `POST /api/dart-hit` `{x, y}` and `POST /api/calibration`, retries network errors and 5xx. The
   pipeline posts calibration statuses from one goroutine, latest status wins, so the frame loop never blocks.
 
@@ -169,8 +179,9 @@ a camera's frames are first used to calibrate it (until it succeeds), then go to
 at `/dev/video-dart-{left,top,right}` (udev rules on the Pi), frontend on port 80. `deploy-to-rasp.sh` uses a
 `rasp` Docker context on `192.168.1.24:2375`. `backend` and `frontend` build from the repo root with the
 Dockerfiles in `docker/rasp/` (root `.dockerignore` keeps `node_modules`/`.git` out of the context). The SQLite
-file lives in the `dart-data` volume (`/data/dart.db`). The `detection` service still points at the deleted
-`dart-detection-old/`, so `docker compose build` fails until it gets the Go module's Dockerfile (see TODO).
+file lives in the `dart-data` volume (`/data/dart.db`). `detection` builds with `docker/rasp/detection/Dockerfile`
+(Debian trixie + OpenCV 4.10; the runtime image only gets the shared libraries the binary links, ~630 MB);
+nginx proxies `/stream/` to it, resolved per request so the UI still starts when detection is down.
 
 ## TODO
 
@@ -179,14 +190,13 @@ file lives in the `dart-data` volume (`/data/dart.db`). The `detection` service 
 - [ ] Align `src/common/dart.dtos.ts` with backend `types.go` (`winner`, `scoreIncludingBust`,
       `nbOfDartsThrownTotal` missing); drop `gameType` once the backend is 501-only.
 - [ ] Show the last three hits on the board (`common/dartboard/dartboard-component.vue` TODO).
-- [ ] Camera streams from detection (nginx proxy) instead of `/api/stream/*`.
 - [ ] UI to fix a score / undo a hit (false detection, wrong position).
 
 ### dart-backend
 
 - [ ] 501 only: remove `gameType` 301/701; implement bust and decide double-out; tests for `gamebusiness`.
 - [ ] Endpoints to fix/undo a hit (replaces `fix-score` TODO in `game.Service.PatchGame`).
-- [ ] Delete `stream/` once detection serves its own camera streams.
+- [ ] Delete `stream/` (and `/api/stream/*`): the frontend now reads the streams from detection.
 
 ### dart-detection
 
@@ -195,8 +205,6 @@ file lives in the `dart-data` volume (`/data/dart.db`). The `detection` service 
       a wrong camera can be rejected (with 3 lines, least squares alone can't tell which one is wrong).
 - [ ] Restrict the diff to the board area (ROI from the homography) to ignore changes around the board.
 - [ ] Recalibration trigger (endpoint or button) if a camera moves; today calibration happens once at start-up.
-- [ ] `camera`: open the 3 devices at low resolution (640×480 or 800×600, MJPEG, ~30 fps), lock exposure.
-- [ ] `streaming`: MJPEG per camera, encode only while a client is connected.
+- [ ] Check on the Pi's cameras that switching auto exposure to manual keeps the settled exposure (else set
+      `exposure_time_absolute` explicitly), and which mode they give for 800×600.
 - [ ] Measure CPU per frame on the Pi before tuning resolution/fps.
-- [ ] `Dockerfile` in `docker/rasp/detection/` + point the compose `detection` service at it; add to CI.
-- [ ] Untrack the stale committed binary `dart-detection/dart-detection-golang`.

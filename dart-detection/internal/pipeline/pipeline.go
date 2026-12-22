@@ -95,6 +95,7 @@ func (p *Pipeline) Run() {
 	for frame := range p.cameras.Frames(ctx) {
 		p.streamServer.Publish(frame)
 		p.processFrame(ctx, frame)
+		frame.Mat.Close() // detectors and the stream server keep copies, never the frame itself
 		if time.Since(p.lastStatusSent) >= statusResendInterval {
 			p.reportCalibration()
 		}
