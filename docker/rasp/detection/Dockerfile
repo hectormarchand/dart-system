@@ -16,13 +16,14 @@ COPY dart-detection/ ./
 RUN go build -o /app/dart-detection .
 
 # Keep only the shared libraries the binary links (OpenCV and its deps), not the whole dev stack;
-# the C library itself comes with the runtime image.
+# glibc itself comes with the distroless cc runtime image.
 RUN mkdir /app/lib \
     && ldd /app/dart-detection | awk '/=> \// { print $3 }' \
     | grep -vE '/(libc|libm|libdl|libpthread|librt|ld-linux[^/]*)\.so' \
     | xargs -I{} cp -L {} /app/lib/
 
-FROM debian:trixie-slim
+# distroless cc: glibc only, no shell; debian13 = trixie, the glibc the binary was built against.
+FROM gcr.io/distroless/cc-debian13:nonroot
 
 WORKDIR /app
 

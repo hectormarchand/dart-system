@@ -27,6 +27,9 @@ services:
     restart: unless-stopped
     environment:
       - BACKEND_URL=http://backend:3000
+    # The image runs as nonroot: the "video" group (gid 44 on Debian/Raspberry Pi OS) owns the cameras.
+    group_add:
+      - "44"
     devices:
       - /dev/video-dart-left:/dev/video-dart-left
       - /dev/video-dart-top:/dev/video-dart-top

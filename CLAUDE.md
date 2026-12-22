@@ -180,7 +180,8 @@ at `/dev/video-dart-{left,top,right}` (udev rules on the Pi), frontend on port 8
 `rasp` Docker context on `192.168.1.24:2375`. `backend` and `frontend` build from the repo root with the
 Dockerfiles in `docker/rasp/` (root `.dockerignore` keeps `node_modules`/`.git` out of the context). The SQLite
 file lives in the `dart-data` volume (`/data/dart.db`). `detection` builds with `docker/rasp/detection/Dockerfile`
-(Debian trixie + OpenCV 4.10; the runtime image only gets the shared libraries the binary links, ~630 MB);
+(Debian trixie + OpenCV 4.10; distroless `cc-debian13:nonroot` runtime with only the shared libraries the
+binary links, ~560 MB, mostly OpenCV's Debian deps: Qt, GDAL, ffmpeg; `group_add: 44` for the cameras);
 nginx proxies `/stream/` to it, resolved per request so the UI still starts when detection is down.
 
 ## TODO
