@@ -45,6 +45,13 @@ type DartHitEvent struct {
 	Timestamp time.Time
 }
 
+// CalibrationStatus tells dart-backend which cameras are calibrated.
+type CalibrationStatus struct {
+	Left  bool `json:"left"`
+	Top   bool `json:"top"`
+	Right bool `json:"right"`
+}
+
 // Frame wraps a single decoded camera frame with its source and capture
 // time.
 type Frame struct {

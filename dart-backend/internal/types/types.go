@@ -50,6 +50,13 @@ type DartHitDto struct {
 	EstimatedPoints int     `json:"estimatedPoints"`
 }
 
+// CalibrationStatusDto tells, per camera, whether dart-detection has calibrated it.
+type CalibrationStatusDto struct {
+	Left  bool `json:"left"`
+	Top   bool `json:"top"`
+	Right bool `json:"right"`
+}
+
 type PatchGameDto struct {
 	Type string `json:"type"` // "next-player" | "fix-score"
 	Fix  *int   `json:"fix,omitempty"`

@@ -1,5 +1,6 @@
-// Package hitsender delivers confirmed DartHitEvents to dart-backend over
-// HTTP, retrying transient failures so a backend restart doesn't lose a hit.
+// Package hitsender delivers confirmed DartHitEvents and the cameras'
+// calibration status to dart-backend over HTTP, retrying transient failures
+// so a backend restart doesn't lose a hit.
 package hitsender
 
 import (
@@ -20,7 +21,7 @@ const (
 	requestTimeout = 2 * time.Second
 )
 
-// Sender posts dart hit events to dart-backend's POST /api/dart-hit.
+// Sender posts to dart-backend's POST /api/dart-hit and POST /api/calibration.
 type Sender struct {
 	backendURL string
 	client     *http.Client
@@ -34,12 +35,21 @@ func New(cfg config.Config) *Sender {
 // Send posts the hit position ({x, y} mm, the backend computes the score),
 // retrying network errors and 5xx responses.
 func (s *Sender) Send(ctx context.Context, event types.DartHitEvent) error {
-	body, err := json.Marshal(event.Position)
+	return s.postWithRetries(ctx, "/api/dart-hit", event.Position)
+}
+
+// SendCalibration posts which cameras are calibrated, with the same retries.
+func (s *Sender) SendCalibration(ctx context.Context, status types.CalibrationStatus) error {
+	return s.postWithRetries(ctx, "/api/calibration", status)
+}
+
+func (s *Sender) postWithRetries(ctx context.Context, path string, v any) error {
+	body, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
 	for attempt := 1; ; attempt++ {
-		retry, err := s.post(ctx, body)
+		retry, err := s.post(ctx, path, body)
 		if !retry || attempt == attempts {
 			return err
 		}
@@ -52,8 +62,8 @@ func (s *Sender) Send(ctx context.Context, event types.DartHitEvent) error {
 }
 
 // post sends one request and reports whether a failure is worth retrying.
-func (s *Sender) post(ctx context.Context, body []byte) (retry bool, err error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.backendURL+"/api/dart-hit", bytes.NewReader(body))
+func (s *Sender) post(ctx context.Context, path string, body []byte) (retry bool, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.backendURL+path, bytes.NewReader(body))
 	if err != nil {
 		return false, err
 	}

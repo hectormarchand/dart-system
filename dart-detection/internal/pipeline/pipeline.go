@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"dart-detection/internal/calibration"
 	"dart-detection/internal/camera"
@@ -33,6 +34,9 @@ type Pipeline struct {
 	calibration *calibration.Store
 	// calibrationFailed avoids logging the same camera's failure on every frame.
 	calibrationFailed map[config.CameraID]bool
+	// calibrationStatus holds the latest status not yet posted to the backend.
+	calibrationStatus chan types.CalibrationStatus
+	lastStatusSent    time.Time
 	hitDetectors      map[config.CameraID]*hitdetection.CameraDetector
 	aggregator        *triangulation.Aggregator
 	sender            *hitsender.Sender
@@ -68,6 +72,7 @@ func (p *Pipeline) Run() {
 
 	p.calibration = &calibration.Store{}
 	p.calibrationFailed = make(map[config.CameraID]bool)
+	p.calibrationStatus = make(chan types.CalibrationStatus, 1)
 	p.aggregator = triangulation.NewAggregator(p.calibration, p.cfg.HitDetector, len(p.cfg.CameraDevices))
 
 	if err := p.streamServer.Start(); err != nil {
@@ -84,9 +89,15 @@ func (p *Pipeline) Run() {
 		cancel()
 	}()
 
+	go p.postCalibrationStatuses(ctx)
+	p.reportCalibration()
+
 	for frame := range p.cameras.Frames(ctx) {
 		p.streamServer.Publish(frame)
 		p.processFrame(ctx, frame)
+		if time.Since(p.lastStatusSent) >= statusResendInterval {
+			p.reportCalibration()
+		}
 	}
 
 	if err := p.Close(); err != nil {
@@ -133,8 +144,44 @@ func (p *Pipeline) calibrate(frame types.Frame) bool {
 		return false
 	}
 	p.calibration.Set(h)
-	log.Printf("pipeline: camera %s calibrated", frame.Camera)
+	log.Printf("pipeline: camera %s calibrated (%.2f mm RMS)", frame.Camera, h.ErrorMm)
+	p.reportCalibration()
 	return true
+}
+
+// statusResendInterval resends the calibration status so the frontend banner
+// recovers after a backend restart.
+const statusResendInterval = 10 * time.Second
+
+// reportCalibration queues the current calibration status for the backend,
+// replacing any status not posted yet, without blocking the frame loop.
+func (p *Pipeline) reportCalibration() {
+	status := types.CalibrationStatus{
+		Left:  p.calibration.Has(config.CameraLeft),
+		Top:   p.calibration.Has(config.CameraTop),
+		Right: p.calibration.Has(config.CameraRight),
+	}
+	select {
+	case <-p.calibrationStatus:
+	default:
+	}
+	p.calibrationStatus <- status
+	p.lastStatusSent = time.Now()
+}
+
+// postCalibrationStatuses posts queued statuses one at a time, so they reach
+// the backend in order.
+func (p *Pipeline) postCalibrationStatuses(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case status := <-p.calibrationStatus:
+			if err := p.sender.SendCalibration(ctx, status); err != nil {
+				log.Printf("pipeline: sending calibration status %+v: %v", status, err)
+			}
+		}
+	}
 }
 
 func (p *Pipeline) send(ctx context.Context, event types.DartHitEvent) {

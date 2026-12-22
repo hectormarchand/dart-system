@@ -35,6 +35,13 @@ export interface DartHitDto {
   estimatedPoints: number
 }
 
+// Whether dart-detection has calibrated each camera.
+export interface CalibrationStatusDto {
+  left: boolean
+  top: boolean
+  right: boolean
+}
+
 export interface PatchGameDto {
   type: 'next-player' | 'fix-score'
   fix?: number // TO BE IMPLEMENTED : fix a wrong score from the client

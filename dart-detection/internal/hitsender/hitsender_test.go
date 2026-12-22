@@ -104,3 +104,27 @@ func TestSend_ContextCancellationAborts(t *testing.T) {
 		t.Fatalf("expected Send() to return an error for an already-cancelled context")
 	}
 }
+
+func TestSendCalibration_PostsStatusToCalibrationEndpoint(t *testing.T) {
+	var gotPath string
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+			t.Errorf("decoding request body: %v", err)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	err := newSenderTo(srv.URL).SendCalibration(context.Background(), types.CalibrationStatus{Left: true, Right: true})
+	if err != nil {
+		t.Fatalf("SendCalibration() error = %v", err)
+	}
+	if gotPath != "/api/calibration" {
+		t.Errorf("path = %s, want /api/calibration", gotPath)
+	}
+	if got["left"] != true || got["top"] != false || got["right"] != true {
+		t.Errorf("body = %v, want {left: true, top: false, right: true}", got)
+	}
+}

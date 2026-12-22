@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 
+	"dart-backend/internal/calibration"
 	"dart-backend/internal/darthit"
 	"dart-backend/internal/game"
 	"dart-backend/internal/gamebusiness"
@@ -26,11 +27,13 @@ func main() {
 	gameService := game.NewService(db, gameBusinessService)
 	dartHitService := darthit.NewService(gameService, gameBusinessService)
 	streamService := stream.NewService()
+	calibrationService := calibration.NewService()
 
 	mux := http.NewServeMux()
 	game.RegisterRoutes(mux, gameService)
 	darthit.RegisterRoutes(mux, dartHitService)
 	stream.RegisterRoutes(mux, streamService)
+	calibration.RegisterRoutes(mux, calibrationService)
 
 	port := os.Getenv("port")
 	if port == "" {
