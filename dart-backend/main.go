@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"log"
 	"net/http"
 	"os"
@@ -10,18 +9,16 @@ import (
 	"dart-backend/internal/darthit"
 	"dart-backend/internal/game"
 	"dart-backend/internal/gamebusiness"
-	"dart-backend/internal/mongodb"
+	"dart-backend/internal/sqlite"
 	"dart-backend/internal/stream"
 )
 
 func main() {
-	ctx := context.Background()
-
-	client, db, err := mongodb.Connect(ctx)
+	db, err := sqlite.Open()
 	if err != nil {
-		log.Fatalf("Cannot connect to MongoDB: %v", err)
+		log.Fatalf("Cannot open database: %v", err)
 	}
-	defer client.Disconnect(ctx)
+	defer db.Close()
 
 	gameBusinessService := gamebusiness.New()
 	gameService := game.NewService(db, gameBusinessService)

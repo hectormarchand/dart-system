@@ -9,7 +9,7 @@ export interface DartPlayer {
 }
 
 export interface DartGame {
-  _id: string
+  _id: number
   players: DartPlayer[]
   gameType: DartGameType
   totalRound: number

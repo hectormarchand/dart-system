@@ -1,7 +1,5 @@
 package types
 
-import "go.mongodb.org/mongo-driver/bson/primitive"
-
 type DartGameType string
 
 const (
@@ -11,25 +9,25 @@ const (
 )
 
 type DartPlayer struct {
-	Name                     string  `json:"name" bson:"name"`
-	Score                    int     `json:"score" bson:"score"`
-	ScoreIncludingBust       int     `json:"scoreIncludingBust" bson:"scoreIncludingBust"`
-	ScoreThisRound           int     `json:"scoreThisRound" bson:"scoreThisRound"`
-	Ppd                      float64 `json:"ppd" bson:"ppd"`
-	NbOfDartsThrownThisRound int     `json:"nbOfDartsThrownThisRound" bson:"nbOfDartsThrownThisRound"`
-	NbOfDartsThrownTotal     int     `json:"nbOfDartsThrownTotal" bson:"nbOfDartsThrownTotal"`
+	Name                     string  `json:"name"`
+	Score                    int     `json:"score"`
+	ScoreIncludingBust       int     `json:"scoreIncludingBust"`
+	ScoreThisRound           int     `json:"scoreThisRound"`
+	Ppd                      float64 `json:"ppd"`
+	NbOfDartsThrownThisRound int     `json:"nbOfDartsThrownThisRound"`
+	NbOfDartsThrownTotal     int     `json:"nbOfDartsThrownTotal"`
 }
 
 type DartGame struct {
-	ID                 primitive.ObjectID `json:"_id,omitempty" bson:"_id,omitempty"`
-	Players            []DartPlayer       `json:"players" bson:"players"`
-	Winner             *DartPlayer        `json:"winner,omitempty" bson:"winner,omitempty"`
-	GameType           DartGameType       `json:"gameType" bson:"gameType"`
-	TotalRound         int                `json:"totalRound" bson:"totalRound"`
-	CurrentRound       int                `json:"currentRound" bson:"currentRound"`
-	Active             bool               `json:"active" bson:"active"`
-	CreatedDate        string             `json:"createdDate" bson:"createdDate"`
-	CurrentPlayerIndex int                `json:"currentPlayerIndex" bson:"currentPlayerIndex"`
+	ID                 int64        `json:"_id"`
+	Players            []DartPlayer `json:"players"`
+	Winner             *DartPlayer  `json:"winner,omitempty"`
+	GameType           DartGameType `json:"gameType"`
+	TotalRound         int          `json:"totalRound"`
+	CurrentRound       int          `json:"currentRound"`
+	Active             bool         `json:"active"`
+	CreatedDate        string       `json:"createdDate"`
+	CurrentPlayerIndex int          `json:"currentPlayerIndex"`
 }
 
 // DTOs

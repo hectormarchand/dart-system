@@ -2,16 +2,13 @@ package game
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"math"
 	"time"
-
-	"go.mongodb.org/mongo-driver/bson"
-	"go.mongodb.org/mongo-driver/bson/primitive"
-	"go.mongodb.org/mongo-driver/mongo"
 
 	"dart-backend/internal/gamebusiness"
 	"dart-backend/internal/sse"
@@ -21,16 +18,16 @@ import (
 var ErrInvalidGameType = errors.New("invalid game type")
 
 type Service struct {
-	collection *mongo.Collection
-	business   *gamebusiness.Service
-	broker     *sse.Broker
+	db       *sql.DB
+	business *gamebusiness.Service
+	broker   *sse.Broker
 }
 
-func NewService(db *mongo.Database, business *gamebusiness.Service) *Service {
+func NewService(db *sql.DB, business *gamebusiness.Service) *Service {
 	return &Service{
-		collection: db.Collection("games"),
-		business:   business,
-		broker:     sse.NewBroker(),
+		db:       db,
+		business: business,
+		broker:   sse.NewBroker(),
 	}
 }
 
@@ -39,17 +36,31 @@ func (s *Service) Broker() *sse.Broker {
 }
 
 func (s *Service) GetAllGames(ctx context.Context) ([]types.DartGame, error) {
-	cursor, err := s.collection.Find(ctx, bson.M{})
+	return s.queryGames(ctx, "SELECT id, data FROM games ORDER BY id")
+}
+
+func (s *Service) queryGames(ctx context.Context, query string) ([]types.DartGame, error) {
+	rows, err := s.db.QueryContext(ctx, query)
 	if err != nil {
 		return nil, err
 	}
-	defer cursor.Close(ctx)
+	defer rows.Close()
 
 	games := []types.DartGame{}
-	if err := cursor.All(ctx, &games); err != nil {
-		return nil, err
+	for rows.Next() {
+		var id int64
+		var data []byte
+		if err := rows.Scan(&id, &data); err != nil {
+			return nil, err
+		}
+		var game types.DartGame
+		if err := json.Unmarshal(data, &game); err != nil {
+			return nil, err
+		}
+		game.ID = id
+		games = append(games, game)
 	}
-	return games, nil
+	return games, rows.Err()
 }
 
 func (s *Service) CreateGame(ctx context.Context, dto types.CreateDartGameDto) (*types.DartGame, error) {
@@ -94,24 +105,24 @@ func (s *Service) CreateGame(ctx context.Context, dto types.CreateDartGameDto) (
 		CurrentPlayerIndex: 0,
 	}
 
-	result, err := s.collection.InsertOne(ctx, dartGame)
+	data, err := json.Marshal(dartGame)
 	if err != nil {
 		return nil, err
 	}
-	dartGame.ID = result.InsertedID.(primitive.ObjectID)
+	result, err := s.db.ExecContext(ctx, "INSERT INTO games (active, data) VALUES (?, ?)", dartGame.Active, data)
+	if err != nil {
+		return nil, err
+	}
+	if dartGame.ID, err = result.LastInsertId(); err != nil {
+		return nil, err
+	}
 
 	return &dartGame, nil
 }
 
 func (s *Service) GetActiveGame(ctx context.Context) (*types.DartGame, error) {
-	cursor, err := s.collection.Find(ctx, bson.M{"active": true})
+	activeGames, err := s.queryGames(ctx, "SELECT id, data FROM games WHERE active = 1")
 	if err != nil {
-		return nil, err
-	}
-	defer cursor.Close(ctx)
-
-	activeGames := []types.DartGame{}
-	if err := cursor.All(ctx, &activeGames); err != nil {
 		return nil, err
 	}
 
@@ -125,9 +136,13 @@ func (s *Service) GetActiveGame(ctx context.Context) (*types.DartGame, error) {
 	return &activeGames[0], nil
 }
 
-// UpdateGame persists dartGame, replacing the document with the matching _id.
+// UpdateGame persists dartGame, replacing the row with the matching id.
 func (s *Service) UpdateGame(ctx context.Context, dartGame *types.DartGame) (*types.DartGame, error) {
-	_, err := s.collection.ReplaceOne(ctx, bson.M{"_id": dartGame.ID}, dartGame)
+	data, err := json.Marshal(dartGame)
+	if err != nil {
+		return nil, err
+	}
+	_, err = s.db.ExecContext(ctx, "UPDATE games SET active = ?, data = ? WHERE id = ?", dartGame.Active, data, dartGame.ID)
 	if err != nil {
 		return nil, err
 	}
