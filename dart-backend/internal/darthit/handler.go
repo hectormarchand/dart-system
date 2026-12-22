@@ -12,7 +12,7 @@ import (
 const routePrefix = "/api/dart-hit"
 
 func RegisterRoutes(mux *http.ServeMux, service *Service) {
-	// Called from the opencv c++ module
+	// Called from dart-detection
 	mux.HandleFunc("POST "+routePrefix, handleAddDartHit(service))
 	mux.HandleFunc("GET "+routePrefix+"/stream-hits", handleStream(service))
 }

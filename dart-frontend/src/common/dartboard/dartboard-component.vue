@@ -3,11 +3,12 @@ import { ref, type Ref, watch } from 'vue'
 import DartBoardSvg from '@/common/dartboard/dart-board-svg.component.vue'
 import * as sse from '@/server-sent-events/server-sent-events.ts'
 import DartHitSvg from '@/common/dartboard/dart-hit-svg.component.vue'
+import type { DartHitDto } from '@/common/dart.dtos.ts'
 
-const lastThreeDartHits: Ref<{ r: number; theta: number }[]> = ref([
-  { r: 23, theta: 3.14 / 2 },
-  { r: 12, theta: 3.14 },
-])
+// The board SVG is 455 units wide with 1 unit ≈ 1 mm, so mm → % of width.
+const MM_TO_PERCENT = 100 / 455
+
+const lastThreeDartHits: Ref<DartHitDto[]> = ref([])
 
 watch(sse.dartHitEvent, (dartHit) => {
   if (!dartHit) {
@@ -32,8 +33,8 @@ watch(sse.dartHitEvent, (dartHit) => {
       v-for="(dartHit, index) in lastThreeDartHits"
       :key="index"
       :style="{
-        left: `${50 + dartHit.r * Math.cos(dartHit.theta)}%`,
-        top: `${50 - dartHit.r * Math.sin(dartHit.theta)}%`,
+        left: `${50 + dartHit.x * MM_TO_PERCENT}%`,
+        top: `${50 - dartHit.y * MM_TO_PERCENT}%`,
       }"
     />
   </div>

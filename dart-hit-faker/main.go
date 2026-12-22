@@ -20,33 +20,19 @@ const (
 	requestTimeout = 3 * time.Second
 )
 
-// dartHitDto mirrors dart-backend's types.DartHitDto: r/theta describe
-// the impact point in the board's polar coordinate system, estimatedPoints
-// is the score dart-detection would have computed for that point.
+// dartHitDto mirrors dart-backend's types.DartHitDto: the impact point in mm
+// from the board centre (x right, y up). The backend computes the score.
 type dartHitDto struct {
-	R               float64 `json:"r"`
-	Theta           float64 `json:"theta"`
-	EstimatedPoints int     `json:"estimatedPoints"`
+	X float64 `json:"x"`
+	Y float64 `json:"y"`
 }
 
-// possibleScores covers the values a real hit could produce: a miss, every
-// single/double/triple segment, and the two bull values.
-var possibleScores = buildPossibleScores()
-
-func buildPossibleScores() []int {
-	scores := []int{0, 25, 50}
-	for segment := 1; segment <= 20; segment++ {
-		scores = append(scores, segment, segment*2, segment*3)
-	}
-	return scores
-}
-
+// randomHit lands anywhere on the board, slightly beyond the double ring so
+// misses happen too.
 func randomHit() dartHitDto {
-	return dartHitDto{
-		R:               rand.Float64() * 15,
-		Theta:           rand.Float64() * 2 * math.Pi,
-		EstimatedPoints: possibleScores[rand.Intn(len(possibleScores))],
-	}
+	r := rand.Float64() * 180
+	theta := rand.Float64() * 2 * math.Pi
+	return dartHitDto{X: r * math.Cos(theta), Y: r * math.Sin(theta)}
 }
 
 func main() {
@@ -85,9 +71,9 @@ func sendFakeHit(client *http.Client, endpoint string) {
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 300 {
-		log.Printf("backend rejected fake hit (status %d): r=%.3f theta=%.3f points=%d", resp.StatusCode, hit.R, hit.Theta, hit.EstimatedPoints)
+		log.Printf("backend rejected fake hit (status %d): x=%.1f y=%.1f", resp.StatusCode, hit.X, hit.Y)
 		return
 	}
 
-	log.Printf("sent fake hit: r=%.3f theta=%.3f points=%d", hit.R, hit.Theta, hit.EstimatedPoints)
+	log.Printf("sent fake hit: x=%.1f y=%.1f", hit.X, hit.Y)
 }

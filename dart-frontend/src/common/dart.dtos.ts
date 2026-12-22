@@ -29,10 +29,11 @@ export class CreateDartGameDto {
   totalRound?: number
 }
 
+// Impact point in mm from the board centre (x right, y up), points computed by the backend.
 export interface DartHitDto {
-  r: number
-  theta: number
-  estimatedPoints: number
+  x: number
+  y: number
+  points: number
 }
 
 // Whether dart-detection has calibrated each camera.

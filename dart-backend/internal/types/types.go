@@ -42,10 +42,12 @@ type CreateDartGameDto struct {
 	TotalRound *int              `json:"totalRound"`
 }
 
+// DartHitDto is a hit position in mm from the board centre (x right, y up).
+// Points is computed by the backend; any value sent by the client is ignored.
 type DartHitDto struct {
-	R               float64 `json:"r"`
-	Theta           float64 `json:"theta"` // Theta in rad
-	EstimatedPoints int     `json:"estimatedPoints"`
+	X      float64 `json:"x"`
+	Y      float64 `json:"y"`
+	Points int     `json:"points"`
 }
 
 // CalibrationStatusDto tells, per camera, whether dart-detection has calibrated it.

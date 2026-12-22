@@ -30,6 +30,8 @@ func (s *Service) Broker() *sse.Broker {
 }
 
 func (s *Service) AddDartHit(ctx context.Context, dartHitDto types.DartHitDto) (*types.DartGame, error) {
+	dartHitDto.Points = gamebusiness.Score(dartHitDto.X, dartHitDto.Y)
+
 	// if game active, update game
 	currentActiveGame, err := s.gameService.GetActiveGame(ctx)
 	if err != nil {
@@ -54,9 +56,9 @@ func (s *Service) updateGameAfterDartHit(dartHitDto types.DartHitDto, dartGame *
 	currentPlayer.NbOfDartsThrownThisRound++
 
 	// Update player ppd and player score
-	currentPlayer.Score -= dartHitDto.EstimatedPoints
-	currentPlayer.ScoreThisRound += dartHitDto.EstimatedPoints
-	currentPlayer.ScoreIncludingBust += dartHitDto.EstimatedPoints
+	currentPlayer.Score -= dartHitDto.Points
+	currentPlayer.ScoreThisRound += dartHitDto.Points
+	currentPlayer.ScoreIncludingBust += dartHitDto.Points
 	currentPlayer.NbOfDartsThrownTotal++
 	currentPlayer.Ppd = float64(currentPlayer.ScoreIncludingBust) / float64(currentPlayer.NbOfDartsThrownTotal)
 

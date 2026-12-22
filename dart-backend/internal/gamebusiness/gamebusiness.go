@@ -3,7 +3,11 @@
 // can be reused by both the game and dart-hit services.
 package gamebusiness
 
-import "dart-backend/internal/types"
+import (
+	"math"
+
+	"dart-backend/internal/types"
+)
 
 const (
 	throwsPerRound = 3
@@ -54,4 +58,43 @@ func isEndOfRoundForPlayer(player *types.DartPlayer) bool {
 
 func isEndOfCurrentRound(game *types.DartGame) bool {
 	return game.CurrentPlayerIndex == len(game.Players)-1
+}
+
+// Standard board radii in mm (WDF/BDO), measured from the centre.
+const (
+	innerBullRadius   = 6.35
+	outerBullRadius   = 15.9
+	trebleInnerRadius = 99
+	trebleOuterRadius = 107
+	doubleInnerRadius = 162
+	doubleOuterRadius = 170
+)
+
+// segments lists the numbers clockwise starting from the top (20).
+var segments = [20]int{20, 1, 18, 4, 13, 6, 10, 15, 2, 17, 3, 19, 7, 16, 8, 11, 14, 9, 12, 5}
+
+// Score returns the points of a hit at (x, y) mm from the board centre, x to
+// the right and y up.
+func Score(x, y float64) int {
+	r := math.Hypot(x, y)
+	switch {
+	case r <= innerBullRadius:
+		return 50
+	case r <= outerBullRadius:
+		return 25
+	case r > doubleOuterRadius:
+		return 0
+	}
+
+	// Degrees clockwise from the top, shifted by half a segment so 20 spans [0, 18).
+	angle := math.Mod(90-math.Atan2(y, x)*180/math.Pi+9+720, 360)
+	points := segments[int(angle/18)%20]
+
+	switch {
+	case r >= doubleInnerRadius:
+		return points * 2
+	case r >= trebleInnerRadius && r <= trebleOuterRadius:
+		return points * 3
+	}
+	return points
 }

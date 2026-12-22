@@ -7,37 +7,65 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 Dart-system is a physical dartboard automation project:
 
 - **dart-frontend** — Vue 3 + TypeScript + PrimeVue.
-- **dart-backend** — Go (`net/http` + MongoDB driver).
+- **dart-backend** — Go (`net/http` + SQLite via `modernc.org/sqlite`).
 - **dart-detection** — Go + gocv/OpenCV.
 
-Data flow: detection → `POST /api/dart-hit` → backend (persists hit, scores via `gamebusiness`) → SSE →
-frontend. Camera frames: detection → `POST /api/stream/cameras` (multipart `left`/`front`/`right`) → backend
-→ MJPEG `GET /api/stream/{left,front,right}-camera` → frontend (`<img>`).
+## Goals
+
+Functional: create a dart game and follow it live.
+
+Technical:
+
+- Everything runs on one Raspberry Pi → performance first, no heavy dependency.
+- Automatic dart-hit detection with the 3 cameras around the board, **without ArUco markers**.
+- Detection sends only a board position; **all dart rules (score, segment, bust, win) live in the backend**.
+- **501 only.**
+- Lightweight database (SQLite).
+- Live web UI (SSE).
+
+### Design decisions
+
+- **No stereo depth map.** Dense stereo needs rectified, near-parallel camera pairs; ours are wide-baseline
+  and convergent, the dart is thin and textureless, and SGBM costs hundreds of ms per pair on a Pi. We don't
+  need depth anyway: the impact point lies on the board plane, so a per-camera **homography** (image → board
+  plane) is exact for it.
+- **Impact = intersection of dart axes in board space.** Per camera: diff against the reference frame → mask
+  of the new dart → `fitLine` → project two points of that line through the homography. The projected line
+  passes through the true impact point whatever the dart's angle, so no fragile tip detection. Least-squares
+  intersection of the 2–3 lines gives the point.
+- **Calibration is automatic, at start-up, no clicks.** Cameras are fixed: on each camera's first usable frame,
+  `targetdetection` finds the outer double-ring ellipse (red/green colours) and the 20 wires on it; the 20
+  segment is the red double furthest in a per-camera image direction (`config.TwentyDirection`: top camera →
+  topmost, right → leftmost, left → rightmost). The 20 wire points → first homography; then, twice, the wires
+  across the middle of the double and treble rings and the bull centre (41 points) are found in board space
+  through it and refit the homography (points on a single circle don't pin the board's inside). Rejected above
+  3 mm RMS. The board must be free of darts at start-up; no periodic recalibration.
+- **HTTP/JSON, not gRPC.** One hit every few seconds, ~50 bytes, on the Docker bridge: < 1 ms. gRPC would add
+  protoc/codegen to two modules for no measurable gain; the cost is image processing, not transport.
+- **Camera streams only on demand**, served by detection itself (MJPEG encoded only while a client is
+  connected), not relayed through the backend.
+- Lock camera exposure/white balance/focus (`v4l2-ctl`): auto exposure breaks background differencing.
 
 ## Repository layout
 
 ```
-dart-frontend/          Vue 3 SPA (game UI, calibration UI)
-dart-backend/           Go REST API + SSE + MJPEG relay + MongoDB
-dart-detection/         Go detection (skeleton, mostly stubs)
+dart-frontend/          Vue 3 SPA (game UI, camera views)
+dart-backend/           Go REST API + SSE + MJPEG relay + SQLite
+dart-detection/         Go detection (camera + streaming still stubs)
+dart-detection/testdata/  image cases for the detection tests (see its README.md)
 dart-hit-faker/         Go tool POSTing random hits every 5s, to test without cameras
-docker/local/           docker-compose for local dev (Mongo only)
 docker/rasp/            compose + Dockerfiles for the Raspberry Pi deployment
 deploy-to-rasp.sh       builds and deploys the rasp stack to a remote Docker host over TCP
 ```
 
 ## Common commands
 
-Start Mongo first: `docker compose -f docker/local/docker-compose.yml up -d` (repo root).
-
 ### dart-backend
 
 ```bash
-go run .            # env: mongodbUrl (default mongodb://dart:d4rt@127.0.0.1:27017, db "dart"), port (default 3000)
-go build ./... && go vet ./...
+go run .            # env: databasePath (default ./dart.db, created on start), port (default 3000)
+go vet ./... && go test ./...
 ```
-
-No tests yet.
 
 ### dart-detection
 
@@ -47,11 +75,14 @@ go test ./...
 go run .
 ```
 
-cgo + OpenCV via pkg-config. `gocv` is pinned to `v0.29.0`; `internal/targetdetection/aruco.cpp` is a hand-written
-ArUco wrapper (gocv/contrib is avoided, see the file header). **It currently does not compile**: the system has
-OpenCV 4.10, whose aruco API moved to `objdetect` (`cv::aruco::ArucoDetector`, `getPredefinedDictionary`
-returning a value, `generateImageMarker`). Most packages are `panic("not implemented")` stubs; tests exist and
-describe the expected behaviour.
+cgo + OpenCV 4.10 via pkg-config, `gocv` `v0.39.0` (the last release targeting 4.10; move both together).
+`camera` and `streaming` are still `panic("not implemented")` stubs, so their tests fail and `go run .` panics.
+
+Board detection and calibration are tested on the photos of `testdata/target-detection/`:
+`go test ./internal/targetdetection/ ./internal/triangulation/ -run 'TestDetect|TestCalibrateOnBoardPhotos' -v`.
+Detection is tested on images: `go test ./internal/triangulation/ -run TestImageCases -v` runs calibration →
+dart detection → intersection on each case folder of `testdata/` (format in `testdata/README.md`) and writes
+debug images to `<case>/debug/`. `TestSyntheticDartIsLocated` runs the same chain on generated images.
 
 ### dart-frontend
 
@@ -72,33 +103,55 @@ BACKEND_URL=http://localhost:3000 go run .
 ### CI
 
 `.github/workflows/dart-workflow.yml` (push to `main`/`develop`, PRs into `main`) builds the frontend
-(`npm run build`) and the backend (`go vet` + `go build`). dart-detection is not built in CI.
+(`npm run build`) and the backend (`go vet`, `go build`, `go test`). dart-detection is not built in CI.
 
 ## Architecture notes
 
+Hits: detection → `POST /api/dart-hit` `{x, y}` (mm from the board centre, x right, y up) → backend computes
+`points` (`gamebusiness.Score`) and applies them → SSE `{x, y, points}` + game → frontend.
+Calibration status: detection → `POST /api/calibration` `{left, top, right}` (booleans; at start-up, on change and
+every 10 s) → backend keeps the last one (all false until detection reports) → SSE `GET /api/calibration/stream`
+→ frontend banner (red while a camera isn't calibrated, green for 3 s once all are).
+Camera frames: detection → `POST /api/stream/cameras` → backend → MJPEG `GET /api/stream/{left,top,right}-camera`
+(target: served by detection directly, see TODO).
+
 ### Backend (Go)
 
-`main.go` connects Mongo, builds services by hand (no DI) and registers routes on one `http.ServeMux`. Each
+`main.go` opens SQLite (`internal/sqlite`: one `games` table, each game stored as its JSON document plus an
+`active` column), builds services by hand (no DI) and registers routes on one `http.ServeMux`. Each
 feature package has `service.go` (logic/DB) + `handler.go` (`RegisterRoutes(mux, service)`, Go 1.22 method
 patterns like `"GET /api/games"`):
 
 - `game/` — CRUD, current active game, `PATCH current-active` (`next-player`; `fix-score` is a TODO), SSE
   `stream-current-active`.
-- `darthit/` — `POST /api/dart-hit`, scoring via `gamebusiness`, SSE `stream-hits`.
+- `darthit/` — `POST /api/dart-hit`, scores via `gamebusiness.Score`, SSE `stream-hits`.
 - `stream/` — receives camera frames and re-serves them as MJPEG.
-- `gamebusiness/` — pure scoring rules (turns, bust), no I/O.
-- `sse/` (broker), `httpx/` (JSON/error helpers), `mongodb/`, `types/` (domain types + DTOs, mirrored by
+- `calibration/` — last calibration status from detection, pushed over SSE when it changes.
+- `gamebusiness/` — `Score(x, y)` from standard board geometry, turn order, 15-round limit, win at 0. No bust or
+  double-out yet.
+- `sse/` (broker), `httpx/` (JSON/error helpers), `sqlite/`, `types/` (domain types + DTOs, mirrored by
   `dart-frontend/src/common/dart.dtos.ts`).
 
 New features follow the same `NewService` + `RegisterRoutes` shape.
 
 ### Detection (Go)
 
-`main.go` → `config.Load()` → `pipeline.New(cfg).Run()`. `pipeline` loops on `camera.Manager.Frames(ctx)`:
-publishes each frame to `streaming`, calibrates each camera from ArUco markers around the board
-(`targetdetection` → `calibration` homography) until it succeeds, then feeds `hitdetection` (per-camera
-motion/settle state machine) → `triangulation.Aggregator` (merges candidates across cameras within a time window)
-→ `hitsender` (`POST /api/dart-hit`). The board is located with ArUco markers, not ring/ellipse detection.
+`main.go` → `config.Load()` → `pipeline.New(cfg).Run()`. `pipeline` loops on `camera.Manager.Frames(ctx)`;
+a camera's frames are first used to calibrate it (until it succeeds), then go to hit detection:
+
+- `targetdetection` — `Detect(img)`: red/green HSV mask → first ellipse from the biggest blob → outer edge
+  of the double ring sampled along rays → ellipse refit without outliers. `Wires(img, ellipse, twenty)`: colour
+  of the double around the ellipse → 20 alternating segments → the 20 wire points, 20|1 first, clockwise.
+  `RingWires`/`Bull` find the same in board space through a first-guess homography.
+- `calibration` — `CalibrateFromImage` = `Detect` + `Wires` + `Calibrate` (least-squares homography,
+  pixel → board mm, with its RMS `ErrorMm`), refined with `RingWires` on double and treble + `Bull`.
+- `hitdetection` — `DetectDart(reference, current)`: absdiff + threshold + open → changed area and dart axis
+  (`fitLine`). `CameraDetector.Feed` runs it once the scene is still after motion: dart-sized → candidate,
+  too small → ignored, too big → new reference (darts removed).
+- `triangulation` — `Aggregator` groups one candidate per camera (all cameras, or ≥ 2 once the window passes
+  via `Flush`); `Combine` projects each axis on the board plane and returns their least-squares intersection.
+- `hitsender` — `POST /api/dart-hit` `{x, y}` and `POST /api/calibration`, retries network errors and 5xx. The
+  pipeline posts calibration statuses from one goroutine, latest status wins, so the frame loop never blocks.
 
 ### Frontend
 
@@ -106,41 +159,44 @@ motion/settle state machine) → `triangulation.Aggregator` (merges candidates a
 - `src/create-game/`, `src/camera-calibration/` — feature views (`src/router/index.ts`).
 - `src/common/dartboard/` — SVG board + hits; `src/common/camera/` — MJPEG stream component.
 - `src/http/http.service.ts` — REST wrapper (`/api`); `src/server-sent-events/` — SSE via `useEventSource`.
+- `src/common/calibration/calibration-banner.component.vue` — full-width calibration banner in `App.vue`
+  (PrimeVue `Message`, system font because `DartFont` has no accented letters).
 - PrimeVue themed with a custom orange preset on top of `Nora` (`main.ts`); prefer PrimeVue components.
 
 ## Deployment
 
-`docker/rasp/docker-compose.yml` runs `mongo`, `backend`, `frontend`, `detection` on the Pi, cameras bind-mounted
-at `/dev/video-dart-{left,front,right}` (udev rules on the Pi), frontend on port 80. `deploy-to-rasp.sh` uses a
+`docker/rasp/docker-compose.yml` runs `backend`, `frontend`, `detection` on the Pi, cameras bind-mounted
+at `/dev/video-dart-{left,top,right}` (udev rules on the Pi), frontend on port 80. `deploy-to-rasp.sh` uses a
 `rasp` Docker context on `192.168.1.24:2375`. `backend` and `frontend` build from the repo root with the
-Dockerfiles in `docker/rasp/` (root `.dockerignore` keeps `node_modules`/`.git` out of the context).
+Dockerfiles in `docker/rasp/` (root `.dockerignore` keeps `node_modules`/`.git` out of the context). The SQLite
+file lives in the `dart-data` volume (`/data/dart.db`). The `detection` service still points at the deleted
+`dart-detection-old/`, so `docker compose build` fails until it gets the Go module's Dockerfile (see TODO).
 
 ## TODO
 
 ### dart-frontend
 
 - [ ] Align `src/common/dart.dtos.ts` with backend `types.go` (`winner`, `scoreIncludingBust`,
-      `nbOfDartsThrownTotal` missing).
+      `nbOfDartsThrownTotal` missing); drop `gameType` once the backend is 501-only.
 - [ ] Show the last three hits on the board (`common/dartboard/dartboard-component.vue` TODO).
-- [ ] UI to fix a score (`fix-score`), once the backend supports it.
-- [ ] v2: patch a specific hit (wrong estimated points), undo hit by hit (false dart detected).
+- [ ] Camera streams from detection (nginx proxy) instead of `/api/stream/*`.
+- [ ] UI to fix a score / undo a hit (false detection, wrong position).
 
 ### dart-backend
 
-- [ ] Implement `fix-score` in `game.Service.PatchGame`.
-- [ ] Unit tests for `gamebusiness` (bust, turn order, winner).
-- [ ] v2: endpoints to patch/undo a hit.
-- [ ] Maybe: SQLite instead of Mongo (lighter on the Pi, UUIDv7 PKs); podman instead of docker.
+- [ ] 501 only: remove `gameType` 301/701; implement bust and decide double-out; tests for `gamebusiness`.
+- [ ] Endpoints to fix/undo a hit (replaces `fix-score` TODO in `game.Service.PatchGame`).
+- [ ] Delete `stream/` once detection serves its own camera streams.
 
 ### dart-detection
 
-- [ ] Port `targetdetection/aruco.cpp` to the OpenCV ≥ 4.7 aruco API (system has 4.10) so the module compiles.
-- [ ] Implement the stubs, guided by the existing tests: `config.Load`, `camera`, `calibration`, `hitdetection`
-      (+ `state`), `triangulation`, `hitsender`, `streaming`.
-- [ ] `streaming`: push frames to the backend's `POST /api/stream/cameras` (what the frontend consumes) rather
-      than running a separate server.
-- [ ] Compute r/theta + estimated points of the hit (backend `DartHitDto`).
-- [ ] Periodic recalibration (every 1s the first minute, then every 5s) instead of calibrating once.
-- [ ] `Dockerfile` in `docker/rasp/detection/` + point the compose `detection` service at it.
-- [ ] Add to CI (needs OpenCV in the runner).
+- [ ] Add real image cases to `testdata/`, then tune `diffThreshold` and the blob bounds in `config.Load`.
+- [ ] Axis quality: isolate the barrel from flight/shadow if real images show a biased axis; score each axis so
+      a wrong camera can be rejected (with 3 lines, least squares alone can't tell which one is wrong).
+- [ ] Restrict the diff to the board area (ROI from the homography) to ignore changes around the board.
+- [ ] Recalibration trigger (endpoint or button) if a camera moves; today calibration happens once at start-up.
+- [ ] `camera`: open the 3 devices at low resolution (640×480 or 800×600, MJPEG, ~30 fps), lock exposure.
+- [ ] `streaming`: MJPEG per camera, encode only while a client is connected.
+- [ ] Measure CPU per frame on the Pi before tuning resolution/fps.
+- [ ] `Dockerfile` in `docker/rasp/detection/` + point the compose `detection` service at it; add to CI.
 - [ ] Untrack the stale committed binary `dart-detection/dart-detection-golang`.
