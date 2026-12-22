@@ -1,27 +1,72 @@
 // Package hitsender delivers confirmed DartHitEvents to dart-backend over
-// HTTP, decoupling the detection pipeline from the network I/O and its
-// failure/retry handling.
+// HTTP, retrying transient failures so a backend restart doesn't lose a hit.
 package hitsender
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"time"
 
 	"dart-detection/internal/config"
 	"dart-detection/internal/types"
 )
 
+const (
+	attempts       = 3
+	retryDelay     = 200 * time.Millisecond
+	requestTimeout = 2 * time.Second
+)
+
 // Sender posts dart hit events to dart-backend's POST /api/dart-hit.
 type Sender struct {
 	backendURL string
-	client     any // *http.Client
+	client     *http.Client
 }
 
 // New builds a Sender targeting the configured backend URL.
 func New(cfg config.Config) *Sender {
-	panic("not implemented")
+	return &Sender{backendURL: cfg.BackendURL, client: &http.Client{Timeout: requestTimeout}}
 }
 
-// Send delivers a single hit event, retrying transient failures as needed.
+// Send posts the hit position ({x, y} mm, the backend computes the score),
+// retrying network errors and 5xx responses.
 func (s *Sender) Send(ctx context.Context, event types.DartHitEvent) error {
-	panic("not implemented")
+	body, err := json.Marshal(event.Position)
+	if err != nil {
+		return err
+	}
+	for attempt := 1; ; attempt++ {
+		retry, err := s.post(ctx, body)
+		if !retry || attempt == attempts {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(retryDelay):
+		}
+	}
+}
+
+// post sends one request and reports whether a failure is worth retrying.
+func (s *Sender) post(ctx context.Context, body []byte) (retry bool, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.backendURL+"/api/dart-hit", bytes.NewReader(body))
+	if err != nil {
+		return false, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return ctx.Err() == nil, err
+	}
+	resp.Body.Close()
+
+	if resp.StatusCode >= 300 {
+		return resp.StatusCode >= 500, fmt.Errorf("backend answered %s", resp.Status)
+	}
+	return false, nil
 }

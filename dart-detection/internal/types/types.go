@@ -11,23 +11,30 @@ import (
 
 // Point2D is a pixel-space point in a single camera's frame.
 type Point2D struct {
-	X float64
-	Y float64
+	X float64 `json:"x"`
+	Y float64 `json:"y"`
 }
 
-// BoardPoint is a point in the shared board coordinate system, produced by
-// triangulation, and matches the (x, y) contract expected by dart-backend's
-// POST /api/dart-hit.
+// BoardPoint is a point on the board plane in mm from the centre, x to the
+// right and y up, matching dart-backend's POST /api/dart-hit {x, y}.
 type BoardPoint struct {
-	X float64
-	Y float64
+	X float64 `json:"x"`
+	Y float64 `json:"y"`
 }
 
-// CandidateHit is a single camera's report of a settled blob that might be
-// a dart impact, before cross-camera triangulation.
+// Line is the pixel-space axis of a dart: it passes through Point with
+// direction Dir.
+type Line struct {
+	Point Point2D
+	Dir   Point2D
+}
+
+// CandidateHit is a single camera's report of a settled new dart, before
+// cross-camera triangulation. Its axis, projected on the board plane, passes
+// through the impact point.
 type CandidateHit struct {
 	Camera    config.CameraID
-	Point     Point2D
+	Axis      Line
 	Timestamp time.Time
 }
 

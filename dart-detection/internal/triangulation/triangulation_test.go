@@ -1,6 +1,7 @@
 package triangulation
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -16,7 +17,7 @@ func identity() [3][3]float64 {
 func calibratedStore() *calibration.Store {
 	s := &calibration.Store{}
 	s.Set(calibration.Homography{Camera: config.CameraLeft, Matrix: identity()})
-	s.Set(calibration.Homography{Camera: config.CameraFront, Matrix: identity()})
+	s.Set(calibration.Homography{Camera: config.CameraTop, Matrix: identity()})
 	s.Set(calibration.Homography{Camera: config.CameraRight, Matrix: identity()})
 	return s
 }
@@ -25,110 +26,133 @@ func windowCfg(ms int) config.HitDetectorConfig {
 	return config.HitDetectorConfig{AggregationWindowMs: ms}
 }
 
-func TestCombine_AveragesProjectedPoints(t *testing.T) {
-	store := &calibration.Store{}
-	store.Set(calibration.Homography{Camera: config.CameraLeft, Matrix: identity()})
-	store.Set(calibration.Homography{Camera: config.CameraFront, Matrix: [3][3]float64{
-		{1, 0, 10},
-		{0, 1, 0},
-		{0, 0, 1},
-	}})
+// axisThrough returns a candidate whose axis goes through p with the given
+// direction (identity homography: pixels are board mm).
+func axisThrough(camera config.CameraID, p, dir types.Point2D, at time.Time) types.CandidateHit {
+	return types.CandidateHit{Camera: camera, Axis: types.Line{Point: p, Dir: dir}, Timestamp: at}
+}
 
+func near(a, b types.BoardPoint) bool {
+	return math.Hypot(a.X-b.X, a.Y-b.Y) < 1e-6
+}
+
+func TestCombine_IntersectsTwoAxes(t *testing.T) {
+	impact := types.Point2D{X: 30, Y: -40}
 	candidates := []types.CandidateHit{
-		{Camera: config.CameraLeft, Point: types.Point2D{X: 0, Y: 0}},
-		{Camera: config.CameraFront, Point: types.Point2D{X: 0, Y: 0}}, // projects to (10, 0)
+		axisThrough(config.CameraLeft, types.Point2D{X: 0, Y: -40}, types.Point2D{X: 1, Y: 0}, time.Time{}),
+		axisThrough(config.CameraTop, types.Point2D{X: 30, Y: 0}, types.Point2D{X: 0, Y: 1}, time.Time{}),
 	}
-
-	got, err := Combine(store, candidates)
+	got, err := Combine(calibratedStore(), candidates)
 	if err != nil {
 		t.Fatalf("Combine() error = %v", err)
 	}
-	want := types.BoardPoint{X: 5, Y: 0}
-	if got != want {
+	if want := (types.BoardPoint{X: impact.X, Y: impact.Y}); !near(got, want) {
 		t.Errorf("Combine() = %+v, want %+v", got, want)
 	}
 }
 
-func TestCombine_EmptyCandidatesReturnsError(t *testing.T) {
-	if _, err := Combine(&calibration.Store{}, nil); err == nil {
-		t.Fatalf("expected an error when combining zero candidates")
+func TestCombine_ThreeAxesThroughTheSamePoint(t *testing.T) {
+	candidates := []types.CandidateHit{
+		axisThrough(config.CameraLeft, types.Point2D{X: -20, Y: 10}, types.Point2D{X: 1, Y: 0}, time.Time{}),
+		axisThrough(config.CameraTop, types.Point2D{X: -20, Y: 10}, types.Point2D{X: 1, Y: 1}, time.Time{}),
+		axisThrough(config.CameraRight, types.Point2D{X: -20, Y: 10}, types.Point2D{X: -1, Y: 3}, time.Time{}),
+	}
+	got, err := Combine(calibratedStore(), candidates)
+	if err != nil {
+		t.Fatalf("Combine() error = %v", err)
+	}
+	if !near(got, types.BoardPoint{X: -20, Y: 10}) {
+		t.Errorf("Combine() = %+v, want (-20, 10)", got)
+	}
+}
+
+func TestCombine_ParallelAxesReturnError(t *testing.T) {
+	candidates := []types.CandidateHit{
+		axisThrough(config.CameraLeft, types.Point2D{X: 0, Y: 0}, types.Point2D{X: 1, Y: 0}, time.Time{}),
+		axisThrough(config.CameraTop, types.Point2D{X: 0, Y: 10}, types.Point2D{X: 1, Y: 0}, time.Time{}),
+	}
+	if _, err := Combine(calibratedStore(), candidates); err == nil {
+		t.Fatalf("expected an error for parallel axes")
+	}
+}
+
+func TestCombine_SingleCandidateReturnsError(t *testing.T) {
+	candidates := []types.CandidateHit{axisThrough(config.CameraLeft, types.Point2D{}, types.Point2D{X: 1}, time.Time{})}
+	if _, err := Combine(calibratedStore(), candidates); err == nil {
+		t.Fatalf("expected an error with a single axis")
 	}
 }
 
 func TestCombine_UncalibratedCameraReturnsError(t *testing.T) {
 	candidates := []types.CandidateHit{
-		{Camera: config.CameraLeft, Point: types.Point2D{X: 1, Y: 1}},
+		axisThrough(config.CameraLeft, types.Point2D{}, types.Point2D{X: 1}, time.Time{}),
+		axisThrough(config.CameraTop, types.Point2D{}, types.Point2D{Y: 1}, time.Time{}),
 	}
 	if _, err := Combine(&calibration.Store{}, candidates); err == nil {
 		t.Fatalf("expected an error when a candidate's camera has no stored homography")
 	}
 }
 
-// NewAggregator's doc says a finalized event requires "enough
-// corroborating cameras" (plural) within the window, so a lone report
-// from a single camera should not be enough on its own.
-func TestAggregator_SingleCameraDoesNotFinalize(t *testing.T) {
-	agg := NewAggregator(calibratedStore(), windowCfg(200))
+func TestAggregator_FinalizesWhenAllCamerasReported(t *testing.T) {
+	agg := NewAggregator(calibratedStore(), windowCfg(200), 2)
+	now := time.Now()
 
-	_, ok := agg.Add(types.CandidateHit{
-		Camera:    config.CameraLeft,
-		Point:     types.Point2D{X: 1, Y: 1},
-		Timestamp: time.Now(),
-	})
-	if ok {
-		t.Fatalf("expected a lone camera report not to finalize an event")
+	if _, ok := agg.Add(axisThrough(config.CameraLeft, types.Point2D{Y: 5}, types.Point2D{X: 1}, now)); ok {
+		t.Fatalf("first candidate should not finalize alone")
+	}
+	event, ok := agg.Add(axisThrough(config.CameraTop, types.Point2D{X: 7}, types.Point2D{Y: 1}, now.Add(50*time.Millisecond)))
+	if !ok {
+		t.Fatalf("expected the last camera's report within the window to finalize an event")
+	}
+	if !near(event.Position, types.BoardPoint{X: 7, Y: 5}) {
+		t.Errorf("Position = %+v, want (7, 5)", event.Position)
 	}
 }
 
-func TestAggregator_CorroboratingCamerasWithinWindowFinalize(t *testing.T) {
-	agg := NewAggregator(calibratedStore(), windowCfg(200))
+func TestAggregator_SameCameraDoesNotSelfCorroborate(t *testing.T) {
+	agg := NewAggregator(calibratedStore(), windowCfg(200), 2)
 	now := time.Now()
 
-	if _, ok := agg.Add(types.CandidateHit{Camera: config.CameraLeft, Point: types.Point2D{X: 1, Y: 1}, Timestamp: now}); ok {
-		t.Fatalf("first candidate should not finalize alone")
-	}
-
-	event, ok := agg.Add(types.CandidateHit{
-		Camera:    config.CameraFront,
-		Point:     types.Point2D{X: 3, Y: 3},
-		Timestamp: now.Add(50 * time.Millisecond),
-	})
-	if !ok {
-		t.Fatalf("expected a second camera's corroborating report within the window to finalize an event")
-	}
-	want := types.BoardPoint{X: 2, Y: 2}
-	if event.Position != want {
-		t.Errorf("Position = %+v, want %+v", event.Position, want)
+	agg.Add(axisThrough(config.CameraLeft, types.Point2D{}, types.Point2D{X: 1}, now))
+	if _, ok := agg.Add(axisThrough(config.CameraLeft, types.Point2D{}, types.Point2D{Y: 1}, now.Add(10*time.Millisecond))); ok {
+		t.Fatalf("expected a second report from the same camera not to finalize an event")
 	}
 }
 
 func TestAggregator_ReportsOutsideWindowDoNotCombine(t *testing.T) {
-	agg := NewAggregator(calibratedStore(), windowCfg(100))
+	agg := NewAggregator(calibratedStore(), windowCfg(100), 2)
 	now := time.Now()
 
-	agg.Add(types.CandidateHit{Camera: config.CameraLeft, Point: types.Point2D{X: 1, Y: 1}, Timestamp: now})
-
-	_, ok := agg.Add(types.CandidateHit{
-		Camera:    config.CameraFront,
-		Point:     types.Point2D{X: 9, Y: 9},
-		Timestamp: now.Add(500 * time.Millisecond),
-	})
-	if ok {
-		t.Fatalf("expected reports further apart than the aggregation window not to be combined into one event")
+	agg.Add(axisThrough(config.CameraLeft, types.Point2D{}, types.Point2D{X: 1}, now))
+	if _, ok := agg.Add(axisThrough(config.CameraTop, types.Point2D{}, types.Point2D{Y: 1}, now.Add(500*time.Millisecond))); ok {
+		t.Fatalf("expected reports further apart than the window not to be combined")
 	}
 }
 
-func TestAggregator_SameCameraReportingTwiceDoesNotSelfCorroborate(t *testing.T) {
-	agg := NewAggregator(calibratedStore(), windowCfg(200))
+func TestAggregator_FlushUsesTwoOfThreeCamerasAfterWindow(t *testing.T) {
+	agg := NewAggregator(calibratedStore(), windowCfg(100), 3)
 	now := time.Now()
 
-	agg.Add(types.CandidateHit{Camera: config.CameraLeft, Point: types.Point2D{X: 1, Y: 1}, Timestamp: now})
-	_, ok := agg.Add(types.CandidateHit{
-		Camera:    config.CameraLeft,
-		Point:     types.Point2D{X: 2, Y: 2},
-		Timestamp: now.Add(10 * time.Millisecond),
-	})
-	if ok {
-		t.Fatalf("expected a second report from the same camera not to corroborate itself into a finalized event")
+	agg.Add(axisThrough(config.CameraLeft, types.Point2D{Y: 5}, types.Point2D{X: 1}, now))
+	agg.Add(axisThrough(config.CameraTop, types.Point2D{X: 7}, types.Point2D{Y: 1}, now))
+	if _, ok := agg.Flush(now.Add(50 * time.Millisecond)); ok {
+		t.Fatalf("Flush() finalized before the window passed")
+	}
+	event, ok := agg.Flush(now.Add(150 * time.Millisecond))
+	if !ok || !near(event.Position, types.BoardPoint{X: 7, Y: 5}) {
+		t.Fatalf("Flush() = %+v, %v, want (7, 5), true", event.Position, ok)
+	}
+}
+
+func TestAggregator_FlushDropsLoneReport(t *testing.T) {
+	agg := NewAggregator(calibratedStore(), windowCfg(100), 3)
+	now := time.Now()
+
+	agg.Add(axisThrough(config.CameraLeft, types.Point2D{}, types.Point2D{X: 1}, now))
+	if _, ok := agg.Flush(now.Add(150 * time.Millisecond)); ok {
+		t.Fatalf("expected a lone report not to finalize")
+	}
+	if _, ok := agg.Add(axisThrough(config.CameraTop, types.Point2D{}, types.Point2D{Y: 1}, now.Add(160*time.Millisecond))); ok {
+		t.Fatalf("expected the dropped lone report not to combine with a later one")
 	}
 }

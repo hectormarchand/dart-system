@@ -5,7 +5,7 @@ import "testing"
 // Env var names/conventions below (DEV, BACKEND_URL) mirror dart-detection-old
 // (the C++ predecessor, see dart-detection-old/src/main.cpp and
 // camera_streaming.cpp) and docker/rasp/docker-compose.yml. Anything not
-// grounded in that existing convention (e.g. CalibrationDir, per-camera
+// grounded in that existing convention (e.g. TwentyDirection, per-camera
 // tuning) is intentionally left untested here.
 
 func TestLoad_DevDefaultsFalse(t *testing.T) {
@@ -49,7 +49,7 @@ func TestLoad_BackendURLEnvVar(t *testing.T) {
 // of the box, Load's defaults must cover all three fixed camera positions.
 func TestLoad_CameraDevicesCoverAllThreeCameras(t *testing.T) {
 	cfg := Load()
-	for _, id := range []CameraID{CameraLeft, CameraFront, CameraRight} {
+	for _, id := range []CameraID{CameraLeft, CameraTop, CameraRight} {
 		if _, ok := cfg.CameraDevices[id]; !ok {
 			t.Errorf("CameraDevices missing an entry for camera %q", id)
 		}

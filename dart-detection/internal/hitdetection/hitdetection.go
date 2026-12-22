@@ -1,44 +1,155 @@
-// Package hitdetection implements per-camera dart-impact detection:
-// background subtraction to find changed regions within the calibrated
-// board area, and a state machine that only reports a candidate hit once
-// a blob has settled (filtering out hands, arms, and other transient
-// motion). It assumes the board has already been located by
-// targetdetection/calibration.
+// Package hitdetection implements per-camera dart detection: differencing
+// against a reference frame to find the new dart and its axis, and a state
+// machine that only reports it once the scene is still again (filtering out
+// hands and the dart in flight).
 package hitdetection
 
 import (
+	"image"
+
 	"dart-detection/internal/config"
 	"dart-detection/internal/types"
+	"gocv.io/x/gocv"
 )
+
+// diffThreshold is the grey-level change for a pixel to count as changed.
+// shortcut: fixed value, make it configurable once tuned on real images.
+const diffThreshold = 30
 
 // CameraDetector tracks hit-detection state for a single camera's frame
 // stream.
 type CameraDetector struct {
-	camera config.CameraID
-	cfg    config.HitDetectorConfig
-	state  State
+	camera      config.CameraID
+	cfg         config.HitDetectorConfig
+	state       State
+	reference   gocv.Mat
+	previous    gocv.Mat
+	stillFrames int
 }
 
 // NewCameraDetector builds a hit detector for one camera.
 func NewCameraDetector(camera config.CameraID, cfg config.HitDetectorConfig) *CameraDetector {
-	panic("not implemented")
+	return &CameraDetector{camera: camera, cfg: cfg, reference: gocv.NewMat(), previous: gocv.NewMat()}
 }
 
-// Feed processes the next frame from this camera, updating internal state.
-// It returns a CandidateHit (ok == true) exactly when the state machine
-// transitions into StateSettled.
+// Feed processes the next frame from this camera. After motion, once the
+// scene has been still for cfg.SettleFrames frames, the change against the
+// reference is classified: dart-sized → CandidateHit (ok == true), too small
+// → ignored (bounce-out, noise), too big → new reference (darts removed).
 func (d *CameraDetector) Feed(frame types.Frame) (hit types.CandidateHit, ok bool) {
-	panic("not implemented")
+	if d.reference.Empty() {
+		d.ResetBackground(frame)
+		return hit, false
+	}
+
+	gray := toGray(frame.Mat)
+	moving := changedArea(d.previous, gray) >= d.cfg.MinBlobArea
+	d.previous.Close()
+	d.previous = gray
+
+	if moving {
+		d.state, d.stillFrames = StateMotion, 0
+		return hit, false
+	}
+	if d.state != StateMotion {
+		return hit, false
+	}
+	d.stillFrames++
+	if d.stillFrames < d.cfg.SettleFrames {
+		return hit, false
+	}
+
+	axis, area := DetectDart(d.reference, gray, d.cfg)
+	switch {
+	case area < d.cfg.MinBlobArea:
+		d.state = StateIdle
+	case area > d.cfg.MaxBlobArea:
+		d.ResetBackground(frame)
+	default:
+		d.state = StateSettled
+		return types.CandidateHit{Camera: d.camera, Axis: axis, Timestamp: frame.Timestamp}, true
+	}
+	return hit, false
 }
 
-// ResetBackground re-baselines the background model, e.g. after a
-// confirmed hit or on a periodic timer, to absorb the dart now embedded
-// in the board and lighting drift.
+// ResetBackground makes frame the new reference, e.g. after a confirmed hit
+// so the dart now in the board is not detected again.
 func (d *CameraDetector) ResetBackground(frame types.Frame) {
-	panic("not implemented")
+	d.reference.Close()
+	d.previous.Close()
+	d.reference = toGray(frame.Mat)
+	d.previous = d.reference.Clone()
+	d.state, d.stillFrames = StateIdle, 0
 }
 
 // State returns the detector's current state, mainly for debugging/UI.
 func (d *CameraDetector) State() State {
-	panic("not implemented")
+	return d.state
+}
+
+// DetectDart returns the axis of what changed between reference and current
+// (BGR or grayscale images of the same size) and the changed area in pixels.
+// The axis is only meaningful when the area is within cfg's blob bounds.
+func DetectDart(reference, current gocv.Mat, cfg config.HitDetectorConfig) (axis types.Line, area float64) {
+	ref, cur := toGray(reference), toGray(current)
+	defer ref.Close()
+	defer cur.Close()
+
+	mask := diffMask(ref, cur)
+	defer mask.Close()
+	area = float64(gocv.CountNonZero(mask))
+	if area < cfg.MinBlobArea || area > cfg.MaxBlobArea {
+		return axis, area
+	}
+
+	nonZero := gocv.NewMat()
+	defer nonZero.Close()
+	gocv.FindNonZero(mask, &nonZero)
+	points := gocv.NewPointVectorFromMat(nonZero)
+	defer points.Close()
+
+	// shortcut: fits the whole changed blob (flight included, shadow too if any),
+	// isolate the barrel if real images show a biased axis.
+	line := gocv.NewMat()
+	defer line.Close()
+	gocv.FitLine(points, &line, gocv.DistL2, 0, 0.01, 0.01)
+	axis = types.Line{
+		Dir:   types.Point2D{X: float64(line.GetFloatAt(0, 0)), Y: float64(line.GetFloatAt(1, 0))},
+		Point: types.Point2D{X: float64(line.GetFloatAt(2, 0)), Y: float64(line.GetFloatAt(3, 0))},
+	}
+	return axis, area
+}
+
+// DiffMask returns the binary mask of pixels that differ between two images,
+// with isolated noisy pixels removed. Exported for debug output.
+func DiffMask(reference, current gocv.Mat) gocv.Mat {
+	ref, cur := toGray(reference), toGray(current)
+	defer ref.Close()
+	defer cur.Close()
+	return diffMask(ref, cur)
+}
+
+func diffMask(refGray, curGray gocv.Mat) gocv.Mat {
+	mask := gocv.NewMat()
+	gocv.AbsDiff(refGray, curGray, &mask)
+	gocv.Threshold(mask, &mask, diffThreshold, 255, gocv.ThresholdBinary)
+	kernel := gocv.GetStructuringElement(gocv.MorphRect, image.Pt(3, 3))
+	defer kernel.Close()
+	gocv.MorphologyEx(mask, &mask, gocv.MorphOpen, kernel)
+	return mask
+}
+
+func changedArea(a, b gocv.Mat) float64 {
+	mask := diffMask(a, b)
+	defer mask.Close()
+	return float64(gocv.CountNonZero(mask))
+}
+
+func toGray(m gocv.Mat) gocv.Mat {
+	if m.Channels() == 1 {
+		return m.Clone()
+	}
+	gray := gocv.NewMat()
+	gocv.CvtColor(m, &gray, gocv.ColorBGRToGray)
+	return gray
 }

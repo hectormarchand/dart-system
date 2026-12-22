@@ -1,4 +1,4 @@
-// Package pipeline wires camera acquisition, target/hit detection,
+// Package pipeline wires camera acquisition, hit detection,
 // cross-camera triangulation, and hit delivery together, and owns the
 // main run loop.
 package pipeline
@@ -17,44 +17,40 @@ import (
 	"dart-detection/internal/hitdetection"
 	"dart-detection/internal/hitsender"
 	"dart-detection/internal/streaming"
-	"dart-detection/internal/targetdetection"
 	"dart-detection/internal/triangulation"
 	"dart-detection/internal/types"
 )
 
 // Pipeline is the top-level orchestrator: it reads frames from the camera
-// Manager, locates the board via targetdetection to (re)compute
-// calibration, feeds frames to per-camera hit detectors, aggregates
-// settled candidates into confirmed hits via triangulation, and forwards
-// those to the Sender. It also feeds raw frames to the streaming server.
+// Manager, feeds those of calibrated cameras to per-camera hit detectors,
+// aggregates settled candidates into confirmed hits via triangulation, and
+// forwards those to the Sender. It also feeds raw frames to the streaming
+// server (camera views in the frontend).
 type Pipeline struct {
 	cfg config.Config
 
-	cameras         *camera.Manager
-	targetDetectors map[config.CameraID]*targetdetection.Detector
-	calibration     *calibration.Store
-	calibrated      map[config.CameraID]bool
-	hitDetectors    map[config.CameraID]*hitdetection.CameraDetector
-	aggregator      *triangulation.Aggregator
-	sender          *hitsender.Sender
-	streamServer    *streaming.Server
+	cameras     *camera.Manager
+	calibration *calibration.Store
+	// calibrationFailed avoids logging the same camera's failure on every frame.
+	calibrationFailed map[config.CameraID]bool
+	hitDetectors      map[config.CameraID]*hitdetection.CameraDetector
+	aggregator        *triangulation.Aggregator
+	sender            *hitsender.Sender
+	streamServer      *streaming.Server
 }
 
 // New constructs a Pipeline from configuration, wiring up all
-// sub-components. Fallible I/O (opening cameras, loading calibration
-// files, starting the stream server) is deferred to Run.
+// sub-components. Fallible I/O (opening cameras, starting the stream
+// server) is deferred to Run.
 func New(cfg config.Config) *Pipeline {
 	p := &Pipeline{
-		cfg:             cfg,
-		targetDetectors: make(map[config.CameraID]*targetdetection.Detector, len(cfg.CameraDevices)),
-		hitDetectors:    make(map[config.CameraID]*hitdetection.CameraDetector, len(cfg.CameraDevices)),
-		calibrated:      make(map[config.CameraID]bool, len(cfg.CameraDevices)),
-		sender:          hitsender.New(cfg),
-		streamServer:    streaming.New(cfg),
+		cfg:          cfg,
+		hitDetectors: make(map[config.CameraID]*hitdetection.CameraDetector, len(cfg.CameraDevices)),
+		sender:       hitsender.New(cfg),
+		streamServer: streaming.New(cfg),
 	}
 
 	for id := range cfg.CameraDevices {
-		p.targetDetectors[id] = targetdetection.NewDetector(id)
 		p.hitDetectors[id] = hitdetection.NewCameraDetector(id, cfg.HitDetector)
 	}
 
@@ -70,13 +66,9 @@ func (p *Pipeline) Run() {
 	}
 	p.cameras = cameras
 
-	calib, err := calibration.Load(p.cfg)
-	if err != nil {
-		log.Printf("pipeline: loading calibration: %v (starting uncalibrated, will recalibrate from detected markers)", err)
-		calib = &calibration.Store{}
-	}
-	p.calibration = calib
-	p.aggregator = triangulation.NewAggregator(calib, p.cfg.HitDetector)
+	p.calibration = &calibration.Store{}
+	p.calibrationFailed = make(map[config.CameraID]bool)
+	p.aggregator = triangulation.NewAggregator(p.calibration, p.cfg.HitDetector, len(p.cfg.CameraDevices))
 
 	if err := p.streamServer.Start(); err != nil {
 		log.Fatalf("pipeline: starting stream server: %v", err)
@@ -102,17 +94,15 @@ func (p *Pipeline) Run() {
 	}
 }
 
-// processFrame routes a single frame to target detection (until its
-// camera is calibrated) or hit detection (once it is), and forwards any
-// resulting confirmed hit to the sender.
+// processFrame feeds a frame of a calibrated camera to its hit detector and
+// forwards any resulting confirmed hit to the sender.
 func (p *Pipeline) processFrame(ctx context.Context, frame types.Frame) {
-	if !p.calibrated[frame.Camera] {
-		p.tryCalibrate(frame)
-		return
+	if event, ready := p.aggregator.Flush(frame.Timestamp); ready {
+		p.send(ctx, event)
 	}
 
 	hd, ok := p.hitDetectors[frame.Camera]
-	if !ok {
+	if !ok || !p.calibrate(frame) {
 		return
 	}
 
@@ -122,38 +112,35 @@ func (p *Pipeline) processFrame(ctx context.Context, frame types.Frame) {
 	}
 	hd.ResetBackground(frame)
 
-	event, ready := p.aggregator.Add(candidate)
-	if !ready {
-		return
-	}
-
-	if err := p.sender.Send(ctx, event); err != nil {
-		log.Printf("pipeline: sending hit for camera %s: %v", frame.Camera, err)
+	if event, ready := p.aggregator.Add(candidate); ready {
+		p.send(ctx, event)
 	}
 }
 
-// tryCalibrate attempts to locate the board in the given frame and, on
-// success, computes and stores its camera's homography so that camera can
-// switch over to hit detection.
-func (p *Pipeline) tryCalibrate(frame types.Frame) {
-	td, ok := p.targetDetectors[frame.Camera]
-	if !ok {
-		return
+// calibrate calibrates the frame's camera from that frame if it isn't yet,
+// and reports whether the camera is calibrated.
+// shortcut: calibrates once at start-up, so the board must be free of darts then; add a recalibration trigger if cameras move.
+func (p *Pipeline) calibrate(frame types.Frame) bool {
+	if p.calibration.Has(frame.Camera) {
+		return true
 	}
-
-	landmarks, located := td.Detect(frame)
-	if !located {
-		return
-	}
-
-	homography, err := calibration.Calibrate(frame.Camera, landmarks)
+	h, err := calibration.CalibrateFromImage(frame.Camera, frame.Mat, p.cfg.TwentyDirection[frame.Camera])
 	if err != nil {
-		log.Printf("pipeline: calibrating camera %s: %v", frame.Camera, err)
-		return
+		if !p.calibrationFailed[frame.Camera] {
+			log.Printf("pipeline: calibrating: %v (retrying on every frame)", err)
+			p.calibrationFailed[frame.Camera] = true
+		}
+		return false
 	}
+	p.calibration.Set(h)
+	log.Printf("pipeline: camera %s calibrated", frame.Camera)
+	return true
+}
 
-	p.calibration.Set(homography)
-	p.calibrated[frame.Camera] = true
+func (p *Pipeline) send(ctx context.Context, event types.DartHitEvent) {
+	if err := p.sender.Send(ctx, event); err != nil {
+		log.Printf("pipeline: sending hit %+v: %v", event.Position, err)
+	}
 }
 
 // Close releases all resources owned by the pipeline (cameras, streaming

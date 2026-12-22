@@ -3,12 +3,17 @@
 // thresholds for the detector state machine).
 package config
 
+import (
+	"image"
+	"os"
+)
+
 // CameraID identifies one of the fixed camera positions around the board.
 type CameraID string
 
 const (
 	CameraLeft  CameraID = "left"
-	CameraFront CameraID = "front"
+	CameraTop   CameraID = "top"
 	CameraRight CameraID = "right"
 )
 
@@ -24,8 +29,9 @@ type Config struct {
 	// CameraDevices maps each camera to its video device path.
 	CameraDevices map[CameraID]string
 
-	// CalibrationDir is where per-camera homography files are stored.
-	CalibrationDir string
+	// TwentyDirection is, per camera, the image direction of the 20 segment
+	// from the board centre (fixed by how the camera is mounted).
+	TwentyDirection map[CameraID]image.Point
 
 	// Hit detector tuning.
 	HitDetector HitDetectorConfig
@@ -50,5 +56,32 @@ type HitDetectorConfig struct {
 // Load reads configuration from environment variables, falling back to
 // sane defaults.
 func Load() Config {
-	panic("not implemented")
+	return Config{
+		Dev:        os.Getenv("DEV") == "true",
+		BackendURL: getEnv("BACKEND_URL", "http://localhost:3000"),
+		CameraDevices: map[CameraID]string{
+			CameraLeft:  "/dev/video-dart-left",
+			CameraTop:   "/dev/video-dart-top",
+			CameraRight: "/dev/video-dart-right",
+		},
+		TwentyDirection: map[CameraID]image.Point{
+			CameraLeft:  image.Pt(1, 0),  // 20 is the rightmost red double
+			CameraTop:   image.Pt(0, -1), // 20 is the topmost red double
+			CameraRight: image.Pt(-1, 0), // 20 is the leftmost red double
+		},
+		// shortcut: thresholds guessed for 640x480 frames, tune them on real images.
+		HitDetector: HitDetectorConfig{
+			MinBlobArea:         150,
+			MaxBlobArea:         20000,
+			SettleFrames:        5,
+			AggregationWindowMs: 300,
+		},
+	}
+}
+
+func getEnv(key, fallback string) string {
+	if value := os.Getenv(key); value != "" {
+		return value
+	}
+	return fallback
 }

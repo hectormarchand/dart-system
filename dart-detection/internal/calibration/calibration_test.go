@@ -2,11 +2,9 @@ package calibration
 
 import (
 	"math"
-	"path/filepath"
 	"testing"
 
 	"dart-detection/internal/config"
-	"dart-detection/internal/targetdetection"
 	"dart-detection/internal/types"
 )
 
@@ -37,10 +35,10 @@ func TestStore_Project_UsesStoredHomography(t *testing.T) {
 
 func TestStore_Project_IdentityHomographyIsNoOp(t *testing.T) {
 	s := &Store{}
-	s.Set(Homography{Camera: config.CameraFront, Matrix: identity()})
+	s.Set(Homography{Camera: config.CameraTop, Matrix: identity()})
 
 	p := types.Point2D{X: 42, Y: -7}
-	got, err := s.Project(config.CameraFront, p)
+	got, err := s.Project(config.CameraTop, p)
 	if err != nil {
 		t.Fatalf("Project() error = %v", err)
 	}
@@ -97,52 +95,62 @@ func TestStore_Set_OverwritesPreviousHomography(t *testing.T) {
 	}
 }
 
-func TestReferencePoint_UnknownLandmarkIsNotFound(t *testing.T) {
-	if _, ok := ReferencePoint("not-a-real-landmark-id"); ok {
-		t.Errorf("expected an unrecognized landmark id to not resolve to a reference point")
-	}
+// toPixel simulates a camera looking straight at the board: 2 px per mm,
+// centre at (320, 240), image y pointing down.
+func toPixel(p types.BoardPoint) types.Point2D {
+	return types.Point2D{X: 320 + 2*p.X, Y: 240 - 2*p.Y}
 }
 
-// A planar homography needs at least 4 point correspondences; fewer than
-// that is mathematically under-determined regardless of how ReferencePoint
-// resolves the IDs, so this isn't a guess about Calibrate's design.
-func TestCalibrate_TooFewLandmarksReturnsError(t *testing.T) {
-	landmarks := []targetdetection.Landmark{
-		{ID: "marker-1-corner-0", Point: types.Point2D{X: 10, Y: 10}},
-		{ID: "marker-1-corner-1", Point: types.Point2D{X: 20, Y: 10}},
-		{ID: "marker-1-corner-2", Point: types.Point2D{X: 20, Y: 20}},
+func wirePixels() []types.Point2D {
+	pixels := make([]types.Point2D, len(WireBoardPoints))
+	for i, p := range WireBoardPoints {
+		pixels[i] = toPixel(p)
 	}
-	if _, err := Calibrate(config.CameraLeft, landmarks); err == nil {
-		t.Fatalf("expected an error when calibrating from fewer than 4 landmarks")
-	}
+	return pixels
 }
 
-func TestCalibrate_UnresolvableLandmarksReturnError(t *testing.T) {
-	landmarks := []targetdetection.Landmark{
-		{ID: "bogus-1", Point: types.Point2D{X: 0, Y: 0}},
-		{ID: "bogus-2", Point: types.Point2D{X: 1, Y: 0}},
-		{ID: "bogus-3", Point: types.Point2D{X: 1, Y: 1}},
-		{ID: "bogus-4", Point: types.Point2D{X: 0, Y: 1}},
-	}
-	if _, err := Calibrate(config.CameraLeft, landmarks); err == nil {
-		t.Fatalf("expected an error when no landmark id resolves via ReferencePoint")
-	}
-}
-
-func TestLoad_MissingCalibrationDirReturnsError(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "does-not-exist")
-	if _, err := Load(config.Config{CalibrationDir: dir}); err == nil {
-		t.Fatalf("expected an error when CalibrationDir does not exist")
-	}
-}
-
-func TestLoad_EmptyCalibrationDirYieldsUncalibratedStore(t *testing.T) {
-	dir := t.TempDir()
-	store, err := Load(config.Config{CalibrationDir: dir})
+func TestCalibrate_MapsPixelsOntoBoardPlane(t *testing.T) {
+	h, err := Calibrate(config.CameraLeft, wirePixels(), WireBoardPoints)
 	if err != nil {
-		t.Fatalf("Load() error = %v", err)
+		t.Fatalf("Calibrate() error = %v", err)
 	}
-	if _, err := store.Project(config.CameraLeft, types.Point2D{}); err == nil {
-		t.Errorf("expected a freshly loaded store with no saved files to have no homography for any camera")
+	s := &Store{}
+	s.Set(h)
+
+	for _, want := range []types.BoardPoint{{X: 0, Y: 0}, {X: 0, Y: 103}, {X: -50, Y: 20}} {
+		got, err := s.Project(config.CameraLeft, toPixel(want))
+		if err != nil {
+			t.Fatalf("Project() error = %v", err)
+		}
+		if math.Hypot(got.X-want.X, got.Y-want.Y) > 1e-3 {
+			t.Errorf("Project(%+v) = %+v, want %+v", toPixel(want), got, want)
+		}
+	}
+}
+
+func TestCalibrate_CollinearPointsReturnError(t *testing.T) {
+	pixels := []types.Point2D{{X: 0, Y: 0}, {X: 10, Y: 10}, {X: 20, Y: 20}, {X: 30, Y: 30}}
+	if _, err := Calibrate(config.CameraLeft, pixels, WireBoardPoints[:4]); err == nil {
+		t.Fatalf("expected an error when the points are collinear")
+	}
+}
+
+func TestCalibrate_MismatchedPointCountsReturnError(t *testing.T) {
+	if _, err := Calibrate(config.CameraLeft, wirePixels()[:3], WireBoardPoints[:3]); err == nil {
+		t.Fatalf("expected an error with fewer than 4 points")
+	}
+	if _, err := Calibrate(config.CameraLeft, wirePixels(), WireBoardPoints[:4]); err == nil {
+		t.Fatalf("expected an error when pixel and board point counts differ")
+	}
+}
+
+func TestHomography_ToImageInvertsProject(t *testing.T) {
+	h, err := Calibrate(config.CameraLeft, wirePixels(), WireBoardPoints)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := types.BoardPoint{X: 37, Y: -81}
+	if got := h.toImage()(want); math.Hypot(got.X-toPixel(want).X, got.Y-toPixel(want).Y) > 1e-3 {
+		t.Errorf("toImage(%+v) = %+v, want %+v", want, got, toPixel(want))
 	}
 }

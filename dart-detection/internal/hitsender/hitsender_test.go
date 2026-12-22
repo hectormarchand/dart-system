@@ -3,7 +3,6 @@ package hitsender
 import (
 	"context"
 	"encoding/json"
-	"math"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -14,135 +13,35 @@ import (
 	"dart-detection/internal/types"
 )
 
-// wireDartHit mirrors dart-backend's types.DartHitDto -- the actual
-// wire contract of POST /api/dart-hit (see
-// dart-backend/internal/types and dart-hit-faker/main.go, which
-// stands in for this very sender against the real backend). DartHitEvent
-// only carries a board-space (x, y) Position, so Send is expected to
-// convert it to this polar {r, theta, estimatedPoints} shape before
-// sending.
-type wireDartHit struct {
-	R               float64 `json:"r"`
-	Theta           float64 `json:"theta"`
-	EstimatedPoints int     `json:"estimatedPoints"`
-}
-
 func newSenderTo(url string) *Sender {
 	return New(config.Config{BackendURL: url})
 }
 
-func decodeBody(t *testing.T, r *http.Request) wireDartHit {
-	t.Helper()
-	var got wireDartHit
-	if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
-		t.Fatalf("decoding request body: %v", err)
-	}
-	return got
-}
-
-func TestSend_PostsToDartHitEndpoint(t *testing.T) {
+func TestSend_PostsBoardPositionToDartHitEndpoint(t *testing.T) {
 	var gotPath, gotMethod string
+	var got map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotPath, gotMethod = r.URL.Path, r.Method
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+			t.Errorf("decoding request body: %v", err)
+		}
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer srv.Close()
 
-	s := newSenderTo(srv.URL)
-	err := s.Send(context.Background(), types.DartHitEvent{
-		Position:  types.BoardPoint{X: 10, Y: 0},
+	err := newSenderTo(srv.URL).Send(context.Background(), types.DartHitEvent{
+		Position:  types.BoardPoint{X: 12.5, Y: -3},
 		Timestamp: time.Now(),
 	})
 	if err != nil {
 		t.Fatalf("Send() error = %v", err)
 	}
-	if gotMethod != http.MethodPost {
-		t.Errorf("method = %q, want POST", gotMethod)
+	if gotMethod != http.MethodPost || gotPath != "/api/dart-hit" {
+		t.Errorf("request = %s %s, want POST /api/dart-hit", gotMethod, gotPath)
 	}
-	if gotPath != "/api/dart-hit" {
-		t.Errorf("path = %q, want /api/dart-hit", gotPath)
-	}
-}
-
-func TestSend_ConvertsPositionToPolar(t *testing.T) {
-	tests := []struct {
-		name      string
-		pos       types.BoardPoint
-		wantR     float64
-		wantTheta float64
-	}{
-		{"on positive X axis", types.BoardPoint{X: 10, Y: 0}, 10, 0},
-		{"on positive Y axis", types.BoardPoint{X: 0, Y: 10}, 10, math.Pi / 2},
-		{"3-4-5 triangle", types.BoardPoint{X: 3, Y: 4}, 5, math.Atan2(4, 3)},
-		{"board center", types.BoardPoint{X: 0, Y: 0}, 0, 0},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			var got wireDartHit
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				got = decodeBody(t, r)
-				w.WriteHeader(http.StatusOK)
-			}))
-			defer srv.Close()
-
-			s := newSenderTo(srv.URL)
-			if err := s.Send(context.Background(), types.DartHitEvent{Position: tt.pos, Timestamp: time.Now()}); err != nil {
-				t.Fatalf("Send() error = %v", err)
-			}
-
-			const eps = 1e-6
-			if math.Abs(got.R-tt.wantR) > eps {
-				t.Errorf("r = %v, want %v", got.R, tt.wantR)
-			}
-			if math.Abs(got.Theta-tt.wantTheta) > eps {
-				t.Errorf("theta = %v, want %v", got.Theta, tt.wantTheta)
-			}
-		})
-	}
-}
-
-// Official WDF steel-tip dartboard radii (mm from the board center) --
-// standardized, physical constants, not a repo-specific design choice.
-// Individual segment values (1-20) additionally depend on the board's
-// rotational alignment in board space, a convention not yet established
-// anywhere in calibration/targetdetection, so those are intentionally not
-// asserted here.
-const (
-	bullseyeRadiusMm  = 6.35
-	outerBullRadiusMm = 15.9
-	boardRadiusMm     = 170.0
-)
-
-func TestSend_EstimatedPoints_OrientationIndependentCases(t *testing.T) {
-	tests := []struct {
-		name string
-		pos  types.BoardPoint
-		want int
-	}{
-		{"dead center is a bullseye", types.BoardPoint{X: 0, Y: 0}, 50},
-		{"within the inner bull ring", types.BoardPoint{X: bullseyeRadiusMm - 1, Y: 0}, 50},
-		{"within the outer bull ring", types.BoardPoint{X: outerBullRadiusMm - 1, Y: 0}, 25},
-		{"beyond the board is a miss", types.BoardPoint{X: boardRadiusMm + 50, Y: 0}, 0},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			var got wireDartHit
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				got = decodeBody(t, r)
-				w.WriteHeader(http.StatusOK)
-			}))
-			defer srv.Close()
-
-			s := newSenderTo(srv.URL)
-			if err := s.Send(context.Background(), types.DartHitEvent{Position: tt.pos, Timestamp: time.Now()}); err != nil {
-				t.Fatalf("Send() error = %v", err)
-			}
-			if got.EstimatedPoints != tt.want {
-				t.Errorf("estimatedPoints = %d, want %d", got.EstimatedPoints, tt.want)
-			}
-		})
+	// Only the position: the score is computed by the backend.
+	if len(got) != 2 || got["x"] != 12.5 || got["y"] != -3.0 {
+		t.Errorf("body = %v, want {x: 12.5, y: -3}", got)
 	}
 }
 
