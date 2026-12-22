@@ -43,7 +43,7 @@ services:
       - BACKEND_URL=http://backend:3000
     devices:
       - /dev/video-dart-left:/dev/video-dart-left
-      - /dev/video-dart-front:/dev/video-dart-front
+      - /dev/video-dart-top:/dev/video-dart-top
       - /dev/video-dart-right:/dev/video-dart-right
     depends_on:
       - backend

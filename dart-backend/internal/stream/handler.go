@@ -19,7 +19,7 @@ const (
 
 func RegisterRoutes(mux *http.ServeMux, service *Service) {
 	mux.HandleFunc("GET "+routePrefix+"/left-camera", handleMjpeg(service, Left))
-	mux.HandleFunc("GET "+routePrefix+"/front-camera", handleMjpeg(service, Front))
+	mux.HandleFunc("GET "+routePrefix+"/top-camera", handleMjpeg(service, Top))
 	mux.HandleFunc("GET "+routePrefix+"/right-camera", handleMjpeg(service, Right))
 	mux.HandleFunc("POST "+routePrefix+"/cameras", handleUploadCameraFrames(service))
 }
@@ -64,7 +64,7 @@ func handleMjpeg(s *Service, camera Camera) http.HandlerFunc {
 }
 
 // handleUploadCameraFrames expects three JPEG frames uploaded as multipart
-// form fields named "left", "front" and "right" (dart-detection is the only
+// form fields named "left", "top" and "right" (dart-detection is the only
 // caller and is not wired up to this endpoint yet, so these field names are a
 // deliberate, explicit contract rather than the original array-order one).
 func handleUploadCameraFrames(s *Service) http.HandlerFunc {
@@ -79,7 +79,7 @@ func handleUploadCameraFrames(s *Service) http.HandlerFunc {
 			httpx.Error(w, http.StatusBadRequest, err)
 			return
 		}
-		front, err := readFormFile(r, string(Front))
+		top, err := readFormFile(r, string(Top))
 		if err != nil {
 			httpx.Error(w, http.StatusBadRequest, err)
 			return
@@ -90,7 +90,7 @@ func handleUploadCameraFrames(s *Service) http.HandlerFunc {
 			return
 		}
 
-		s.SaveCameraFrames(left, front, right)
+		s.SaveCameraFrames(left, top, right)
 
 		httpx.JSON(w, map[string]string{"status": "ok"})
 	}

@@ -42,7 +42,7 @@ onMounted(async () => {
         <span>{{ currentPlayer.scoreThisRound }}</span>
       </div>
       <div class="flex justify-center">
-        <CameraStream camera="front" class="w-72 aspect-4/3" />
+        <CameraStream camera="top" class="w-72 aspect-4/3" />
       </div>
     </div>
 

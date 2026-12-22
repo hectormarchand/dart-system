@@ -5,7 +5,7 @@ import CameraStream from '@/common/camera/camera-stream.component.vue'
 <template>
   <div class="pt-40 flex justify-center">
     <div class="w-[45rem]">
-      <Carousel :value="['left', 'front', 'right']" :num-visible="1" class="w-fit">
+      <Carousel :value="['left', 'top', 'right']" :num-visible="1" class="w-fit">
         <template #item="camera">
           <CameraStream :camera="camera.data" />
         </template>

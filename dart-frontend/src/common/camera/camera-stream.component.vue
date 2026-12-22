@@ -3,7 +3,7 @@ import type { PropType } from 'vue'
 
 const props = defineProps({
   camera: {
-    type: String as PropType<'left' | 'front' | 'right'>,
+    type: String as PropType<'left' | 'top' | 'right'>,
     required: true,
   },
 })

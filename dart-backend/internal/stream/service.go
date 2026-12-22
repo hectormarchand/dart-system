@@ -8,7 +8,7 @@ type Camera string
 
 const (
 	Left  Camera = "left"
-	Front Camera = "front"
+	Top   Camera = "top"
 	Right Camera = "right"
 )
 
@@ -21,17 +21,17 @@ func NewService() *Service {
 	return &Service{
 		frames: map[Camera][]byte{
 			Left:  {},
-			Front: {},
+			Top:   {},
 			Right: {},
 		},
 	}
 }
 
-func (s *Service) SaveCameraFrames(left, front, right []byte) {
+func (s *Service) SaveCameraFrames(left, top, right []byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.frames[Left] = left
-	s.frames[Front] = front
+	s.frames[Top] = top
 	s.frames[Right] = right
 }
 
