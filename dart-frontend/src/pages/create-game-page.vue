@@ -5,11 +5,10 @@ import StepList from 'primevue/steplist'
 import StepPanels from 'primevue/steppanels'
 import Step from 'primevue/step'
 import StepPanel from 'primevue/steppanel'
-import { HttpService } from '@/http/http.service.ts'
-import type { CreateDartGameDto } from '@/common/dart.dtos.ts'
+import { createGame as postGame } from '@/api/api.ts'
+import type { CreateDartGameDto } from '@/types/dart.dtos.ts'
 import { type Router, useRouter } from 'vue-router'
 
-const httpService: HttpService = new HttpService()
 const router: Router = useRouter()
 
 const numberOfPlayers: Ref<number> = ref(1)
@@ -27,8 +26,9 @@ async function createGame() {
     totalRound: 15, // Fixed to 15 for now
   }
 
-  await httpService.post({ path: '/games', body: payload })
-  await router.push({ name: 'game' })
+  if (await postGame(payload)) {
+    await router.push({ name: 'game' })
+  }
 }
 </script>
 

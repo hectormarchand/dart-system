@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import CameraStream from '@/common/camera/camera-stream.component.vue'
+import CameraStream from '@/components/camera-stream.component.vue'
 </script>
 
 <template>

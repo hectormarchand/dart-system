@@ -1,21 +1,23 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, type Ref, watch } from 'vue'
-import * as sse from '@/server-sent-events/server-sent-events.ts'
-import { type DartGame, type DartPlayer, type PatchGameDto } from '@/common/dart.dtos.ts'
-import { HttpService } from '@/http/http.service.ts'
-import DartSvg from '@/common/dartboard/dart-svg.component.vue'
-import CameraStream from '@/common/camera/camera-stream.component.vue'
+import { useActiveGameEvents } from '@/composables/use-server-events.ts'
+import { type DartGame, type DartPlayer } from '@/types/dart.dtos.ts'
+import { getActiveGame, patchActiveGame } from '@/api/api.ts'
+import DartSvg from '@/components/dartboard/dart-svg.component.vue'
+import CameraStream from '@/components/camera-stream.component.vue'
 import { onKeyStroke } from '@vueuse/core'
 
-const httpService: HttpService = new HttpService()
+const activeGameEvent = useActiveGameEvents()
 
 const dartGame: Ref<DartGame | null> = ref(null)
 const currentPlayer: Ref<DartPlayer | undefined> = computed(() => {
   return dartGame.value?.players[dartGame.value?.currentPlayerIndex]
 })
 
-watch(sse.dartGameEvent, (updatedGame) => {
-  dartGame.value = updatedGame
+watch(activeGameEvent, (updatedGame) => {
+  if (updatedGame) {
+    dartGame.value = updatedGame
+  }
 })
 
 // Force the game to move to the next player if the space touch is pressed
@@ -24,14 +26,11 @@ onKeyStroke(' ', async () => {
 })
 
 async function nextPlayer() {
-  const payload: PatchGameDto = {
-    type: 'next-player',
-  }
-  await httpService.patch({ path: '/games/current-active', body: payload })
+  await patchActiveGame({ type: 'next-player' })
 }
 
 onMounted(async () => {
-  dartGame.value = await httpService.get<DartGame>({ path: '/games/current-active' })
+  dartGame.value = await getActiveGame()
 })
 </script>
 

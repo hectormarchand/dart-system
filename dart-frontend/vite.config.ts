@@ -13,6 +13,8 @@ export default defineConfig({
     vue(),
     vueDevTools(),
     Components({
+      // Only PrimeVue is auto-imported; the app's own components are imported explicitly.
+      dirs: [],
       resolvers: [
         PrimeVueResolver()
       ]

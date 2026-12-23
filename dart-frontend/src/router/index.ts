@@ -1,9 +1,9 @@
-import { createRouter, createWebHistory } from "vue-router"
-import DartHomeView from '@/main/home/dart-home.view.vue'
-import CreateGameView from "@/create-game/create-game.view.vue"
-import CameraCalibrationView from "@/camera-calibration/camera-calibration.view.vue";
-import DartGameView from '@/main/game/dart-game.view.vue'
-import DartboardCommonView from '@/main/dartboard-common.view.vue'
+import { createRouter, createWebHistory } from 'vue-router'
+import HomePage from '@/pages/home-page.vue'
+import CreateGamePage from '@/pages/create-game-page.vue'
+import CameraCalibrationPage from '@/pages/camera-calibration-page.vue'
+import GamePage from '@/pages/game-page.vue'
+import DartboardLayout from '@/layouts/dartboard-layout.vue'
 
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
@@ -14,31 +14,31 @@ const router = createRouter({
     },
     {
       path: '/dartboard',
-      component: DartboardCommonView,
+      component: DartboardLayout,
       children: [
         {
           path: 'home',
           name: 'home',
-          component: DartHomeView,
+          component: HomePage,
         },
         {
           path: 'game',
           name: 'game',
-          component: DartGameView,
+          component: GamePage,
         },
       ],
     },
     {
       path: '/create-game',
       name: 'create-game',
-      component: CreateGameView,
+      component: CreateGamePage,
     },
     {
       path: '/camera-calibration',
       name: 'camera-calibration',
-      component: CameraCalibrationView,
+      component: CameraCalibrationPage,
     },
   ],
 })
 
-export default router;
+export default router

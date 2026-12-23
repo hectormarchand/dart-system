@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import * as sse from '@/server-sent-events/server-sent-events.ts'
-import type { CalibrationStatusDto } from '@/common/dart.dtos.ts'
+import { useCalibrationStatus } from '@/composables/use-server-events.ts'
+import type { CalibrationStatusDto } from '@/types/dart.dtos.ts'
 
 const cameraNames: Record<keyof CalibrationStatusDto, string> = {
   left: 'de gauche',
@@ -9,8 +9,10 @@ const cameraNames: Record<keyof CalibrationStatusDto, string> = {
   right: 'de droite',
 }
 
+const calibrationStatus = useCalibrationStatus()
+
 const uncalibrated = computed(() => {
-  const status = sse.calibrationEvent.value
+  const status = calibrationStatus.value
   if (!status) {
     return []
   }

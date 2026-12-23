@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import DartboardComponent from '@/common/dartboard/dartboard-component.vue'
+import LiveDartboard from '@/components/dartboard/live-dartboard.component.vue'
 </script>
 
 <template>
@@ -8,7 +8,7 @@ import DartboardComponent from '@/common/dartboard/dartboard-component.vue'
       <RouterView />
     </div>
     <div class="w-1/2 overflow-hidden flex items-center justify-center">
-      <DartboardComponent />
+      <LiveDartboard />
     </div>
   </div>
 </template>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { RouterView } from 'vue-router'
-import CalibrationBanner from '@/common/calibration/calibration-banner.component.vue'
+import CalibrationBanner from '@/components/calibration-banner.component.vue'
 </script>
 
 <template>

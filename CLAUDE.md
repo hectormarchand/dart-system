@@ -137,7 +137,7 @@ patterns like `"GET /api/games"`):
 - `gamebusiness/` — `Score(x, y)` from standard board geometry, turn order, 15-round limit, win at 0. No bust or
   double-out yet.
 - `sse/` (broker), `httpx/` (JSON/error helpers), `sqlite/`, `types/` (domain types + DTOs, mirrored by
-  `dart-frontend/src/common/dart.dtos.ts`).
+  `dart-frontend/src/types/dart.dtos.ts`).
 
 New features follow the same `NewService` + `RegisterRoutes` shape.
 
@@ -174,12 +174,18 @@ a camera's frames are first used to calibrate it (until it succeeds), then go to
 
 ### Frontend
 
-- `src/main/` — routed views wrapped by `dartboard-common.view.vue` (home, live game).
-- `src/create-game/`, `src/camera-calibration/` — feature views (`src/router/index.ts`).
-- `src/common/dartboard/` — SVG board + hits; `src/common/camera/` — MJPEG stream component.
-- `src/http/http.service.ts` — REST wrapper (`/api`); `src/server-sent-events/` — SSE via `useEventSource`.
-- `src/common/calibration/calibration-banner.component.vue` — full-width calibration banner in `App.vue`
-  (PrimeVue `Message`, system font because `DartFont` has no accented letters).
+- `src/pages/` — routed pages (`*-page.vue`, see `src/router/index.ts`); home and live game sit in
+  `src/layouts/dartboard-layout.vue` (board on the right).
+- `src/components/` — `*.component.vue`: `dartboard/` (SVG board, `live-dartboard` with the last hits),
+  `camera-stream` (MJPEG), `calibration-banner` (full-width, in `App.vue`; PrimeVue `Message`, system font
+  because `DartFont` has no accented letters).
+- `src/composables/use-server-events.ts` — SSE as composables (`useActiveGameEvents`, `useDartHitEvents`,
+  `useCalibrationStatus`): `createSharedComposable` opens a stream on first use, shares it, closes it when
+  no component uses it.
+- `src/api/api.ts` — REST calls as plain functions (`getActiveGame`, `createGame`, `patchActiveGame`), not
+  composables: no reactive state; they log and return `null` on error.
+- `src/types/dart.dtos.ts` — DTOs mirroring the backend's `types.go`.
+- File names must be multi-word (eslint `vue/multi-word-component-names`).
 - PrimeVue themed with a custom orange preset on top of `Nora` (`main.ts`); prefer PrimeVue components.
 
 ## Deployment
@@ -197,9 +203,9 @@ nginx proxies `/stream/` to it, resolved per request so the UI still starts when
 
 ### dart-frontend
 
-- [ ] Align `src/common/dart.dtos.ts` with backend `types.go` (`winner`, `scoreIncludingBust`,
+- [ ] Align `src/types/dart.dtos.ts` with backend `types.go` (`winner`, `scoreIncludingBust`,
       `nbOfDartsThrownTotal` missing); drop `gameType` once the backend is 501-only.
-- [ ] Show the last three hits on the board (`common/dartboard/dartboard-component.vue` TODO).
+- [ ] Show the last three hits on the board (`components/dartboard/live-dartboard.component.vue` TODO).
 - [ ] UI to fix a score / undo a hit (false detection, wrong position).
 
 ### dart-backend

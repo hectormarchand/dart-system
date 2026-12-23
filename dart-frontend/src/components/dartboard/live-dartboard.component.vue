@@ -1,16 +1,18 @@
 <script setup lang="ts">
 import { ref, type Ref, watch } from 'vue'
-import DartBoardSvg from '@/common/dartboard/dart-board-svg.component.vue'
-import * as sse from '@/server-sent-events/server-sent-events.ts'
-import DartHitSvg from '@/common/dartboard/dart-hit-svg.component.vue'
-import type { DartHitDto } from '@/common/dart.dtos.ts'
+import DartBoardSvg from '@/components/dartboard/dart-board-svg.component.vue'
+import { useDartHitEvents } from '@/composables/use-server-events.ts'
+import DartHitSvg from '@/components/dartboard/dart-hit-svg.component.vue'
+import type { DartHitDto } from '@/types/dart.dtos.ts'
 
 // The board SVG is 455 units wide with 1 unit ≈ 1 mm, so mm → % of width.
 const MM_TO_PERCENT = 100 / 455
 
 const lastThreeDartHits: Ref<DartHitDto[]> = ref([])
 
-watch(sse.dartHitEvent, (dartHit) => {
+const dartHitEvent = useDartHitEvents()
+
+watch(dartHitEvent, (dartHit) => {
   if (!dartHit) {
     return
   }

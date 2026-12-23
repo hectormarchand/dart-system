@@ -1,13 +1,12 @@
 <script setup lang="ts">
-import { HttpService } from '@/http/http.service.ts'
+import { getActiveGame } from '@/api/api.ts'
+import type { DartGame } from '@/types/dart.dtos.ts'
 import { onMounted, type Ref, ref } from 'vue'
 
-const httpService: HttpService = new HttpService()
-
-const activeGame: Ref = ref(null)
+const activeGame: Ref<DartGame | null> = ref(null)
 
 onMounted(async () => {
-  activeGame.value = await httpService.get({ path: '/games/current-active' })
+  activeGame.value = await getActiveGame()
 })
 </script>
 
