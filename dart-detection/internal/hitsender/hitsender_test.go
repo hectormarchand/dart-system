@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"sync/atomic"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,91 +17,158 @@ func newSenderTo(url string) *Sender {
 	return New(config.Config{BackendURL: url})
 }
 
-func TestSend_PostsBoardPositionToDartHitEndpoint(t *testing.T) {
-	var gotPath, gotMethod string
-	var got map[string]any
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotPath, gotMethod = r.URL.Path, r.Method
-		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
-			t.Errorf("decoding request body: %v", err)
-		}
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer srv.Close()
-
-	err := newSenderTo(srv.URL).Send(context.Background(), types.DartHitEvent{
-		Position:  types.BoardPoint{X: 12.5, Y: -3},
-		Timestamp: time.Now(),
-	})
-	if err != nil {
-		t.Fatalf("Send() error = %v", err)
-	}
-	if gotMethod != http.MethodPost || gotPath != "/api/dart-hit" {
-		t.Errorf("request = %s %s, want POST /api/dart-hit", gotMethod, gotPath)
-	}
-	// Only the position: the score is computed by the backend.
-	if len(got) != 2 || got["x"] != 12.5 || got["y"] != -3.0 {
-		t.Errorf("body = %v, want {x: 12.5, y: -3}", got)
-	}
+// backend records the hits it receives and answers with status(n) for the
+// n-th request (1-based).
+type backend struct {
+	mu     sync.Mutex
+	bodies []map[string]any
+	status func(n int) int
 }
 
-func TestSend_RetriesTransientFailures(t *testing.T) {
-	var attempts int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if atomic.AddInt32(&attempts, 1) == 1 {
-			w.WriteHeader(http.StatusServiceUnavailable)
+func (b *backend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	var body map[string]any
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	b.mu.Lock()
+	b.bodies = append(b.bodies, body)
+	n := len(b.bodies)
+	b.mu.Unlock()
+	if b.status == nil {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	w.WriteHeader(b.status(n))
+}
+
+func (b *backend) received() []map[string]any {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]map[string]any(nil), b.bodies...)
+}
+
+// runSender starts Run on a sender to url and returns it with a stop func.
+func runSender(t *testing.T, url string) (*Sender, func()) {
+	t.Helper()
+	s := newSenderTo(url)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { s.Run(ctx); close(done) }()
+	return s, func() { cancel(); <-done }
+}
+
+func waitFor(t *testing.T, cond func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if cond() {
 			return
 		}
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer srv.Close()
-
-	s := newSenderTo(srv.URL)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	err := s.Send(ctx, types.DartHitEvent{Position: types.BoardPoint{X: 1, Y: 1}, Timestamp: time.Now()})
-	if err != nil {
-		t.Fatalf("Send() error = %v, want nil after retrying the transient failure", err)
 	}
-	if got := atomic.LoadInt32(&attempts); got < 2 {
-		t.Errorf("server received %d attempt(s), want at least 2 (a retry after the first 503)", got)
+	t.Fatal("timed out")
+}
+
+func TestQueue_PostsIDAndPositionInOrder(t *testing.T) {
+	b := &backend{}
+	srv := httptest.NewServer(b)
+	defer srv.Close()
+	s, stop := runSender(t, srv.URL)
+	defer stop()
+
+	s.Queue(types.DartHitEvent{Position: types.BoardPoint{X: 12.5, Y: -3}, Timestamp: time.Now()})
+	s.Queue(types.DartHitEvent{Position: types.BoardPoint{X: 1, Y: 2}, Timestamp: time.Now()})
+	waitFor(t, func() bool { return len(b.received()) == 2 })
+
+	got := b.received()
+	if got[0]["x"] != 12.5 || got[0]["y"] != -3.0 || got[1]["x"] != 1.0 {
+		t.Errorf("bodies = %v, want the two positions in order", got)
+	}
+	id0, _ := got[0]["id"].(string)
+	id1, _ := got[1]["id"].(string)
+	if id0 == "" || id1 == "" || id0 == id1 {
+		t.Errorf("ids = %q, %q, want two distinct non-empty ids", id0, id1)
+	}
+	if _, ok := got[0]["points"]; ok {
+		t.Errorf("body %v has points: the backend computes the score", got[0])
 	}
 }
 
-func TestSend_DoesNotRetryClientErrors(t *testing.T) {
-	var attempts int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		atomic.AddInt32(&attempts, 1)
-		w.WriteHeader(http.StatusBadRequest)
-	}))
+func TestQueue_RetriesUntilTheBackendTakesTheHit(t *testing.T) {
+	// Down for 3 requests (backend restarting), then up.
+	b := &backend{status: func(n int) int {
+		if n <= 3 {
+			return http.StatusServiceUnavailable
+		}
+		return http.StatusOK
+	}}
+	srv := httptest.NewServer(b)
 	defer srv.Close()
+	s, stop := runSender(t, srv.URL)
+	defer stop()
 
-	s := newSenderTo(srv.URL)
-	err := s.Send(context.Background(), types.DartHitEvent{Position: types.BoardPoint{X: 1, Y: 1}, Timestamp: time.Now()})
-	if err == nil {
-		t.Fatalf("expected Send() to report an error for a persistent 400 response")
+	s.Queue(types.DartHitEvent{Position: types.BoardPoint{X: 1}, Timestamp: time.Now()})
+	s.Queue(types.DartHitEvent{Position: types.BoardPoint{X: 2}, Timestamp: time.Now()})
+	waitFor(t, func() bool { return len(b.received()) == 5 })
+
+	got := b.received()
+	for i := 0; i < 4; i++ {
+		if got[i]["id"] != got[0]["id"] {
+			t.Fatalf("request %d has id %v, want the first hit retried with the same id %v", i+1, got[i]["id"], got[0]["id"])
+		}
 	}
-	if got := atomic.LoadInt32(&attempts); got != 1 {
-		t.Errorf("server received %d attempt(s), want exactly 1 (client errors should not be retried)", got)
+	if got[4]["x"] != 2.0 {
+		t.Errorf("5th request = %v, want the second hit once the first went through", got[4])
 	}
 }
 
-func TestSend_ContextCancellationAborts(t *testing.T) {
-	block := make(chan struct{})
-	defer close(block)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		<-block
-	}))
+func TestQueue_ClientErrorDropsTheHitAndGoesOn(t *testing.T) {
+	b := &backend{status: func(n int) int {
+		if n == 1 {
+			return http.StatusBadRequest
+		}
+		return http.StatusOK
+	}}
+	srv := httptest.NewServer(b)
 	defer srv.Close()
+	s, stop := runSender(t, srv.URL)
+	defer stop()
 
-	s := newSenderTo(srv.URL)
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
+	s.Queue(types.DartHitEvent{Position: types.BoardPoint{X: 1}, Timestamp: time.Now()})
+	s.Queue(types.DartHitEvent{Position: types.BoardPoint{X: 2}, Timestamp: time.Now()})
+	waitFor(t, func() bool { return len(b.received()) == 2 })
+	time.Sleep(3 * retryDelay)
 
-	err := s.Send(ctx, types.DartHitEvent{Position: types.BoardPoint{X: 1, Y: 1}, Timestamp: time.Now()})
-	if err == nil {
-		t.Fatalf("expected Send() to return an error for an already-cancelled context")
+	if got := b.received(); len(got) != 2 || got[1]["x"] != 2.0 {
+		t.Errorf("requests = %v, want the refused hit sent once, then the next one", got)
+	}
+}
+
+func TestQueue_DropsAHitTooOldToScore(t *testing.T) {
+	b := &backend{status: func(int) int { return http.StatusServiceUnavailable }}
+	srv := httptest.NewServer(b)
+	defer srv.Close()
+	s, stop := runSender(t, srv.URL)
+	defer stop()
+
+	s.Queue(types.DartHitEvent{Position: types.BoardPoint{X: 1}, Timestamp: time.Now().Add(-maxHitAge)})
+	waitFor(t, func() bool { return len(b.received()) == 1 })
+	time.Sleep(3 * retryDelay)
+
+	if got := len(b.received()); got != 1 {
+		t.Errorf("%d requests, want 1: a hit older than %s is not retried", got, maxHitAge)
+	}
+}
+
+func TestQueue_FullQueueDoesNotBlock(t *testing.T) {
+	s := newSenderTo("http://127.0.0.1:0") // Run not started: nothing drains the queue
+	done := make(chan struct{})
+	go func() {
+		for i := 0; i < queueSize+5; i++ {
+			s.Queue(types.DartHitEvent{Timestamp: time.Now()})
+		}
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("Queue blocked on a full queue")
 	}
 }
 

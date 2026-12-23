@@ -90,11 +90,12 @@ func (p *Pipeline) Run() {
 	}()
 
 	go p.postCalibrationStatuses(ctx)
+	go p.sender.Run(ctx)
 	p.reportCalibration()
 
 	for frame := range p.cameras.Frames(ctx) {
 		p.streamServer.Publish(frame)
-		p.processFrame(ctx, frame)
+		p.processFrame(frame)
 		frame.Mat.Close() // detectors and the stream server keep copies, never the frame itself
 		if time.Since(p.lastStatusSent) >= statusResendInterval {
 			p.reportCalibration()
@@ -108,9 +109,9 @@ func (p *Pipeline) Run() {
 
 // processFrame feeds a frame of a calibrated camera to its hit detector and
 // forwards any resulting confirmed hit to the sender.
-func (p *Pipeline) processFrame(ctx context.Context, frame types.Frame) {
+func (p *Pipeline) processFrame(frame types.Frame) {
 	if event, ready := p.aggregator.Flush(frame.Timestamp); ready {
-		p.send(ctx, event)
+		p.sender.Queue(event)
 	}
 
 	hd, ok := p.hitDetectors[frame.Camera]
@@ -125,7 +126,7 @@ func (p *Pipeline) processFrame(ctx context.Context, frame types.Frame) {
 	hd.ResetBackground(frame)
 
 	if event, ready := p.aggregator.Add(candidate); ready {
-		p.send(ctx, event)
+		p.sender.Queue(event)
 	}
 }
 
@@ -182,12 +183,6 @@ func (p *Pipeline) postCalibrationStatuses(ctx context.Context) {
 				log.Printf("pipeline: sending calibration status %+v: %v", status, err)
 			}
 		}
-	}
-}
-
-func (p *Pipeline) send(ctx context.Context, event types.DartHitEvent) {
-	if err := p.sender.Send(ctx, event); err != nil {
-		log.Printf("pipeline: sending hit %+v: %v", event.Position, err)
 	}
 }
 

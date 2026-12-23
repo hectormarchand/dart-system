@@ -112,8 +112,9 @@ BACKEND_URL=http://localhost:3000 go run .
 
 ## Architecture notes
 
-Hits: detection → `POST /api/dart-hit` `{x, y}` (mm from the board centre, x right, y up) → backend computes
-`points` (`gamebusiness.Score`) and applies them → SSE `{x, y, points}` + game → frontend.
+Hits: detection → `POST /api/dart-hit` `{id, x, y}` (mm from the board centre, x right, y up; `id` =
+`<detection session>-<n>`) → backend computes `points` (`gamebusiness.Score`) and applies them, once per `id` →
+SSE `{id, x, y, points}` + game → frontend.
 Calibration status: detection → `POST /api/calibration` `{left, top, right}` (booleans; at start-up, on change and
 every 10 s) → backend keeps the last one (all false until detection reports) → SSE `GET /api/calibration/stream`
 → frontend banner (red while a camera isn't calibrated, green for 3 s once all are).
@@ -129,7 +130,8 @@ patterns like `"GET /api/games"`):
 
 - `game/` — CRUD, current active game, `PATCH current-active` (`next-player`; `fix-score` is a TODO), SSE
   `stream-current-active`.
-- `darthit/` — `POST /api/dart-hit`, scores via `gamebusiness.Score`, SSE `stream-hits`.
+- `darthit/` — `POST /api/dart-hit`, scores via `gamebusiness.Score`, SSE `stream-hits`. Hits are serialised and
+  an `id` already scored is ignored (last 1000 kept in memory), so detection can resend safely.
 - `stream/` — receives camera frames and re-serves them as MJPEG.
 - `calibration/` — last calibration status from detection, pushed over SSE when it changes.
 - `gamebusiness/` — `Score(x, y)` from standard board geometry, turn order, 15-round limit, win at 0. No bust or
@@ -165,8 +167,10 @@ a camera's frames are first used to calibrate it (until it succeeds), then go to
   (`ioctl` `VIDIOC_S_CTRL`). A camera that fails to open is skipped; fewer than 2 → exit.
 - `streaming` — `GET /stream/{camera}` MJPEG; JPEG encoded only while that camera has a viewer, slow viewers
   drop frames. The pipeline closes each frame's `Mat` after detection and streaming.
-- `hitsender` — `POST /api/dart-hit` `{x, y}` and `POST /api/calibration`, retries network errors and 5xx. The
-  pipeline posts calibration statuses from one goroutine, latest status wins, so the frame loop never blocks.
+- `hitsender` — hits: `Queue` (non-blocking, called by the frame loop) → `Run` goroutine posts them one at a time
+  in order, retrying network errors and 5xx with a growing delay (0.2 s → 5 s) until accepted, refused (4xx) or
+  older than 30 s; each hit has an `id` so a resend counts once. `POST /api/calibration`: 3 tries; the pipeline
+  posts statuses from its own goroutine, latest status wins.
 
 ### Frontend
 

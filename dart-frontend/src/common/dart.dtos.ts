@@ -31,6 +31,7 @@ export class CreateDartGameDto {
 
 // Impact point in mm from the board centre (x right, y up), points computed by the backend.
 export interface DartHitDto {
+  id?: string
   x: number
   y: number
   points: number

@@ -44,7 +44,9 @@ type CreateDartGameDto struct {
 
 // DartHitDto is a hit position in mm from the board centre (x right, y up).
 // Points is computed by the backend; any value sent by the client is ignored.
+// ID, when set, makes a resent hit count once.
 type DartHitDto struct {
+	ID     string  `json:"id,omitempty"`
 	X      float64 `json:"x"`
 	Y      float64 `json:"y"`
 	Points int     `json:"points"`
