@@ -13,7 +13,7 @@ import (
 )
 
 // diffThreshold is the grey-level change for a pixel to count as changed.
-// shortcut: fixed value, make it configurable once tuned on real images.
+// shortcut: fixed value, make it configurable once tuned on more real images.
 const diffThreshold = 30
 
 // CameraDetector tracks hit-detection state for a single camera's frame
@@ -88,14 +88,13 @@ func (d *CameraDetector) State() State {
 }
 
 // DetectDart returns the axis of what changed between reference and current
-// (BGR or grayscale images of the same size) and the changed area in pixels.
+// (BGR or grayscale images of the same size, current aligned onto reference
+// first) and the changed area in pixels. The axis is in reference's pixels.
 // The axis is only meaningful when the area is within cfg's blob bounds.
 func DetectDart(reference, current gocv.Mat, cfg config.HitDetectorConfig) (axis types.Line, area float64) {
-	ref, cur := toGray(reference), toGray(current)
-	defer ref.Close()
-	defer cur.Close()
-
-	mask := diffMask(ref, cur)
+	aligned := Align(reference, current)
+	defer aligned.Close()
+	mask := DiffMask(reference, aligned)
 	defer mask.Close()
 	area = float64(gocv.CountNonZero(mask))
 	if area < cfg.MinBlobArea || area > cfg.MaxBlobArea {
@@ -108,8 +107,8 @@ func DetectDart(reference, current gocv.Mat, cfg config.HitDetectorConfig) (axis
 	points := gocv.NewPointVectorFromMat(nonZero)
 	defer points.Close()
 
-	// shortcut: fits the whole changed blob (flight included, shadow too if any),
-	// isolate the barrel if real images show a biased axis.
+	// shortcut: fits the whole changed area (flight and the dart's shadow included),
+	// isolate the barrel once real images show a biased axis.
 	line := gocv.NewMat()
 	defer line.Close()
 	gocv.FitLine(points, &line, gocv.DistL2, 0, 0.01, 0.01)
@@ -120,19 +119,47 @@ func DetectDart(reference, current gocv.Mat, cfg config.HitDetectorConfig) (axis
 	return axis, area
 }
 
-// DiffMask returns the binary mask of pixels that differ between two images,
-// with isolated noisy pixels removed. Exported for debug output.
+// DiffMask returns the binary mask of pixels that differ between two aligned
+// images, with isolated noisy pixels removed.
+// Exported for debug output.
 func DiffMask(reference, current gocv.Mat) gocv.Mat {
 	ref, cur := toGray(reference), toGray(current)
 	defer ref.Close()
 	defer cur.Close()
-	return diffMask(ref, cur)
+
+	// A pixel only counts as changed if it is outside the range of the reference
+	// within ±alignSlack px: an alignment off by a pixel or two then doesn't
+	// outline every wire and number, while the much wider dart still shows.
+	kernel := gocv.GetStructuringElement(gocv.MorphRect, image.Pt(2*alignSlack+1, 2*alignSlack+1))
+	defer kernel.Close()
+	low, high := gocv.NewMat(), gocv.NewMat()
+	defer low.Close()
+	defer high.Close()
+	gocv.Erode(ref, &low, kernel)
+	gocv.Dilate(ref, &high, kernel)
+
+	brighter, darker := gocv.NewMat(), gocv.NewMat()
+	defer brighter.Close()
+	defer darker.Close()
+	gocv.Subtract(cur, high, &brighter) // saturates at 0
+	gocv.Subtract(low, cur, &darker)
+	mask := gocv.NewMat()
+	gocv.Add(brighter, darker, &mask) // at most one of them is non-zero
+	return cleanMask(mask, diffThreshold)
 }
+
+// alignSlack is how far, in pixels, Align may be off.
+const alignSlack = 2
 
 func diffMask(refGray, curGray gocv.Mat) gocv.Mat {
 	mask := gocv.NewMat()
 	gocv.AbsDiff(refGray, curGray, &mask)
-	gocv.Threshold(mask, &mask, diffThreshold, 255, gocv.ThresholdBinary)
+	return cleanMask(mask, diffThreshold)
+}
+
+// cleanMask thresholds a grey-level difference and removes isolated pixels.
+func cleanMask(mask gocv.Mat, threshold float32) gocv.Mat {
+	gocv.Threshold(mask, &mask, threshold, 255, gocv.ThresholdBinary)
 	kernel := gocv.GetStructuringElement(gocv.MorphRect, image.Pt(3, 3))
 	defer kernel.Close()
 	gocv.MorphologyEx(mask, &mask, gocv.MorphOpen, kernel)

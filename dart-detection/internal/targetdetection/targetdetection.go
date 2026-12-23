@@ -12,8 +12,13 @@ import (
 	"gocv.io/x/gocv"
 )
 
-// minRingArea rejects images where the largest red/green blob is too small to be the board.
-const minRingArea = 0.05
+// chromaThreshold is how far from neutral (Lab a*, 8-bit units) a pixel must be
+// to count as red or green.
+const chromaThreshold = 15
+
+// minRingLength rejects images whose longest red/green contour is too short to
+// be the board (relative to width + height).
+const minRingLength = 0.5
 
 // Detect returns the ellipse fitted on the outer edge of the double ring
 // (radius 170 mm on the board) in a BGR image.
@@ -24,13 +29,16 @@ func Detect(img gocv.Mat) (gocv.RotatedRect, error) {
 	contours := gocv.FindContours(mask, gocv.RetrievalExternal, gocv.ChainApproxNone)
 	defer contours.Close()
 
-	best, bestArea := -1, 0.0
+	// The longest contour, not the biggest area: on washed-out photos the rings
+	// break into open arcs that enclose nothing, and half the double is still
+	// longer than the whole treble.
+	best, bestLength := -1, 0.0
 	for i := 0; i < contours.Size(); i++ {
-		if area := gocv.ContourArea(contours.At(i)); area > bestArea {
-			best, bestArea = i, area
+		if length := gocv.ArcLength(contours.At(i), true); length > bestLength {
+			best, bestLength = i, length
 		}
 	}
-	if best < 0 || bestArea < minRingArea*float64(img.Rows()*img.Cols()) {
+	if best < 0 || bestLength < minRingLength*float64(img.Rows()+img.Cols()) {
 		return gocv.RotatedRect{}, errors.New("no dartboard found")
 	}
 
@@ -38,6 +46,11 @@ func Detect(img gocv.Mat) (gocv.RotatedRect, error) {
 	// biggest blob is only an arc and its contour mixes both edges: use it as a
 	// first guess, then fit on the outer edge found along rays.
 	ellipse := gocv.FitEllipse(contours.At(best))
+	// On washed-out photos the double falls apart and the treble is the biggest
+	// blob: if a coloured ring circles it where the double would be, scale up.
+	if ringCoverage(mask, scaled(ellipse, 166.0/107)) > 0.4 {
+		ellipse = scaled(ellipse, 170.0/107)
+	}
 	for range 3 {
 		points := outerEdge(mask, ellipse)
 		if len(points) < 20 {
@@ -78,6 +91,26 @@ func outerEdge(mask gocv.Mat, e gocv.RotatedRect) []image.Point {
 	return points
 }
 
+// ringCoverage is the share of rays from the ellipse centre whose point on e
+// is in mask.
+func ringCoverage(mask gocv.Mat, e gocv.RotatedRect) float64 {
+	hits := 0
+	for deg := 0; deg < 360; deg++ {
+		dx, dy := math.Cos(float64(deg)*math.Pi/180), math.Sin(float64(deg)*math.Pi/180)
+		r := radius(e, dx, dy)
+		x, y := e.Center.X+int(r*dx), e.Center.Y+int(r*dy)
+		if x >= 0 && y >= 0 && x < mask.Cols() && y < mask.Rows() && mask.GetUCharAt(y, x) > 0 {
+			hits++
+		}
+	}
+	return float64(hits) / 360
+}
+
+func scaled(e gocv.RotatedRect, k float64) gocv.RotatedRect {
+	e.Width, e.Height = int(float64(e.Width)*k), int(float64(e.Height)*k)
+	return e
+}
+
 // inliers drops edge points more than 3% off the ellipse (logo letters touching
 // the ring, wire hooks).
 func inliers(points []image.Point, e gocv.RotatedRect) []image.Point {
@@ -112,28 +145,14 @@ func fit(points []image.Point) gocv.RotatedRect {
 // RingMask keeps the saturated red and green pixels (rings, bull) and closes
 // the gaps left by the wires, so the double ring becomes one blob.
 func RingMask(img gocv.Mat) gocv.Mat {
-	hsv := gocv.NewMat()
-	defer hsv.Close()
-	gocv.CvtColor(img, &hsv, gocv.ColorBGRToHSV)
-
-	// OpenCV hue is 0-180; red wraps around 0.
-	mask := inRange(hsv, 0, 10)
-	for _, r := range [][2]float64{{170, 180}, {40, 90}} {
-		m := inRange(hsv, r[0], r[1])
-		gocv.BitwiseOr(mask, m, &mask)
-		m.Close()
-	}
+	redMask, greenMask := colorMasks(img)
+	defer greenMask.Close()
+	gocv.BitwiseOr(redMask, greenMask, &redMask)
 
 	kernel := gocv.GetStructuringElement(gocv.MorphEllipse, image.Pt(15, 15))
 	defer kernel.Close()
-	gocv.MorphologyEx(mask, &mask, gocv.MorphClose, kernel)
-	return mask
-}
-
-func inRange(hsv gocv.Mat, hueMin, hueMax float64) gocv.Mat {
-	m := gocv.NewMat()
-	gocv.InRangeWithScalar(hsv, gocv.NewScalar(hueMin, 80, 50, 0), gocv.NewScalar(hueMax, 255, 255, 0), &m)
-	return m
+	gocv.MorphologyEx(redMask, &redMask, gocv.MorphClose, kernel)
+	return redMask
 }
 
 const (
@@ -227,24 +246,34 @@ func rayColors(img gocv.Mat, ray func(i int) []image.Point) []int {
 			}
 		}
 		switch {
-		case reds >= 2 && reds >= greens:
+		case reds >= 1 && reds >= greens:
 			labels[i] = red
-		case greens >= 2:
+		case greens >= 1:
 			labels[i] = green
 		}
 	}
 	return labels
 }
 
+// colorMasks splits the red and green rings on Lab's a* (green-red) axis:
+// black, white, cream and wires stay near neutral whatever the lighting, while
+// hue/saturation thresholds broke on dim or washed-out photos.
 func colorMasks(img gocv.Mat) (redMask, greenMask gocv.Mat) {
-	hsv := gocv.NewMat()
-	defer hsv.Close()
-	gocv.CvtColor(img, &hsv, gocv.ColorBGRToHSV)
-	redMask = inRange(hsv, 0, 10)
-	redHigh := inRange(hsv, 170, 180)
-	defer redHigh.Close()
-	gocv.BitwiseOr(redMask, redHigh, &redMask)
-	return redMask, inRange(hsv, 40, 90)
+	lab := gocv.NewMat()
+	defer lab.Close()
+	gocv.CvtColor(img, &lab, gocv.ColorBGRToLab)
+	channels := gocv.Split(lab)
+	defer func() {
+		for _, c := range channels {
+			c.Close()
+		}
+	}()
+	a := channels[1] // 128 = neutral
+
+	redMask, greenMask = gocv.NewMat(), gocv.NewMat()
+	gocv.Threshold(a, &redMask, 128+chromaThreshold, 255, gocv.ThresholdBinary)
+	gocv.Threshold(a, &greenMask, 128-chromaThreshold, 255, gocv.ThresholdBinaryInv)
+	return redMask, greenMask
 }
 
 // RingWires finds the 20 wires across a coloured ring (double: 162-170 mm,

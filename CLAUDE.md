@@ -36,7 +36,8 @@ Technical:
 - **Calibration is automatic, at start-up, no clicks.** Cameras are fixed: on each camera's first usable frame,
   `targetdetection` finds the outer double-ring ellipse (red/green colours) and the 20 wires on it; the 20
   segment is the red double furthest in a per-camera image direction (`config.TwentyDirection`: top camera →
-  topmost, right → leftmost, left → rightmost). The 20 wire points → first homography; then, twice, the wires
+  straight up; side cameras → sideways and ~10-20° down, because they see two red doubles almost symmetric
+  about the horizontal: re-check it if a camera is remounted). The 20 wire points → first homography; then, twice, the wires
   across the middle of the double and treble rings and the bull centre (41 points) are found in board space
   through it and refit the homography (points on a single circle don't pin the board's inside). Rejected above
   3 mm RMS. The board must be free of darts at start-up; no periodic recalibration.
@@ -84,7 +85,7 @@ real-camera test leaves that camera's exposure locked: reset it with
 Board detection and calibration are tested on the photos of `testdata/target-detection/`:
 `go test ./internal/targetdetection/ ./internal/triangulation/ -run 'TestDetect|TestCalibrateOnBoardPhotos' -v`.
 Detection is tested on images: `go test ./internal/triangulation/ -run TestImageCases -v` runs calibration →
-dart detection → intersection on each case folder of `testdata/` (format in `testdata/README.md`) and writes
+dart detection → intersection on each case folder of `testdata/dart-detection/` (format in `testdata/README.md`) and writes
 debug images to `<case>/debug/`. `TestSyntheticDartIsLocated` runs the same chain on generated images.
 
 ### dart-frontend
@@ -143,14 +144,18 @@ New features follow the same `NewService` + `RegisterRoutes` shape.
 `main.go` → `config.Load()` → `pipeline.New(cfg).Run()`. `pipeline` loops on `camera.Manager.Frames(ctx)`;
 a camera's frames are first used to calibrate it (until it succeeds), then go to hit detection:
 
-- `targetdetection` — `Detect(img)`: red/green HSV mask → first ellipse from the biggest blob → outer edge
-  of the double ring sampled along rays → ellipse refit without outliers. `Wires(img, ellipse, twenty)`: colour
+- `targetdetection` — `Detect(img)`: red/green mask on Lab's a* axis (holds in dim or washed-out light,
+  unlike hue/saturation) → first ellipse from the longest contour (rings break into arcs), scaled up if it was
+  the treble → outer edge of the double ring sampled along rays → ellipse refit without outliers. `Wires(img, ellipse, twenty)`: colour
   of the double around the ellipse → 20 alternating segments → the 20 wire points, 20|1 first, clockwise.
   `RingWires`/`Bull` find the same in board space through a first-guess homography.
 - `calibration` — `CalibrateFromImage` = `Detect` + `Wires` + `Calibrate` (least-squares homography,
   pixel → board mm, with its RMS `ErrorMm`), refined with `RingWires` on double and treble + `Bull`.
-- `hitdetection` — `DetectDart(reference, current)`: absdiff + threshold + open → changed area and dart axis
-  (`fitLine`). `CameraDetector.Feed` runs it once the scene is still after motion: dart-sized → candidate,
+- `hitdetection` — `DetectDart(reference, current)`: `Align` (ORB + RANSAC homography, current onto reference:
+  the cameras move a little between shots, 12-100 px on the test photos) → pixels outside the reference's
+  ±2 px min/max by `diffThreshold` → changed area and dart axis (`fitLine`). Per-frame motion detection is a
+  plain absdiff. A local lighting match was tried and dropped: it erased the grey barrel over the black board.
+  `CameraDetector.Feed` runs it once the scene is still after motion: dart-sized → candidate,
   too small → ignored, too big → new reference (darts removed).
 - `triangulation` — `Aggregator` groups one candidate per camera (all cameras, or ≥ 2 once the window passes
   via `Flush`); `Combine` projects each axis on the board plane and returns their least-squares intersection.
@@ -201,9 +206,12 @@ nginx proxies `/stream/` to it, resolved per request so the UI still starts when
 
 ### dart-detection
 
-- [ ] Add real image cases to `testdata/`, then tune `diffThreshold` and the blob bounds in `config.Load`.
-- [ ] Axis quality: isolate the barrel from flight/shadow if real images show a biased axis; score each axis so
-      a wrong camera can be rejected (with 3 lines, least squares alone can't tell which one is wrong).
+- [ ] More cases in `testdata/dart-detection/` (doubles, trebles, near wires, bull, 2-3 darts in the board): only
+      `20-simple` exists, found 4.8 mm from its hand-measured position (tolerance 5 mm); its left axis is the
+      worst (9 mm off). Then tune `diffThreshold` and the blob bounds.
+- [ ] Axis quality: separate the barrel from its shadow and flight; score each axis so a wrong camera can be
+      rejected (with 3 lines, least squares alone can't tell which one is wrong). RANSAC on the mask was tried
+      and didn't help on `20-simple`.
 - [ ] Restrict the diff to the board area (ROI from the homography) to ignore changes around the board.
 - [ ] Recalibration trigger (endpoint or button) if a camera moves; today calibration happens once at start-up.
 - [ ] Check on the Pi's cameras that switching auto exposure to manual keeps the settled exposure (else set

@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"dart-detection/internal/calibration"
@@ -20,7 +21,7 @@ var allCameras = []config.CameraID{config.CameraLeft, config.CameraTop, config.C
 
 var red = color.RGBA{R: 255, A: 255}
 
-// expectedHit is <case>/expected.json, see testdata/README.md.
+// expectedHit is dart-detection/<case>/expected.json, see testdata/README.md.
 type expectedHit struct {
 	X           float64 `json:"x"`
 	Y           float64 `json:"y"`
@@ -31,7 +32,7 @@ type expectedHit struct {
 // TestImageCases runs calibration, dart detection and triangulation on every
 // case folder of testdata/ and writes debug images into <case>/debug/.
 func TestImageCases(t *testing.T) {
-	cases, _ := filepath.Glob("../../testdata/*/expected.json")
+	cases, _ := filepath.Glob("../../testdata/dart-detection/*/expected.json")
 	if len(cases) == 0 {
 		t.Skip("no case in testdata/, see testdata/README.md")
 	}
@@ -49,14 +50,14 @@ func TestImageCases(t *testing.T) {
 			store := &calibration.Store{}
 			var candidates []types.CandidateHit
 			for _, camera := range allCameras {
-				referencePath := filepath.Join(dir, string(camera)+"-reference.png")
-				if _, err := os.Stat(referencePath); err != nil {
+				currentPath := filepath.Join(dir, string(camera)+".png")
+				if _, err := os.Stat(currentPath); err != nil {
 					continue
 				}
-				reference := readImage(t, referencePath)
-				defer reference.Close()
-				current := readImage(t, filepath.Join(dir, string(camera)+"-current.png"))
+				current := readCaptureImage(t, currentPath, cfg.Capture.Width)
 				defer current.Close()
+				reference := readCaptureImage(t, filepath.Join(dir, string(camera)+"-reference.png"), cfg.Capture.Width)
+				defer reference.Close()
 
 				h, err := calibration.CalibrateFromImage(camera, reference, cfg.TwentyDirection[camera])
 				if err != nil {
@@ -64,10 +65,14 @@ func TestImageCases(t *testing.T) {
 				}
 				store.Set(h)
 
-				writeBoardDebug(t, filepath.Join(dir, "debug", string(camera)+"-board.png"), reference, h)
+				writeBoardDebug(t, filepath.Join(dir, "debug", string(camera)+"-board.png"), reference, h, false)
+				aligned := hitdetection.Align(reference, current) // the calibration is the reference's
+				writeBoardDebug(t, filepath.Join(dir, "debug", string(camera)+"-current-board.png"), aligned, h, true)
+				aligned.Close()
 				axis, area := hitdetection.DetectDart(reference, current, cfg.HitDetector)
 				writeDartDebug(t, filepath.Join(dir, "debug", string(camera)+"-dart.png"), reference, current, axis)
-				t.Logf("camera %s: changed area %.0f px (dart if within [%.0f, %.0f])", camera, area, cfg.HitDetector.MinBlobArea, cfg.HitDetector.MaxBlobArea)
+				t.Logf("camera %s: calibration %.2f mm RMS, changed area %.0f px (dart if within [%.0f, %.0f]), axis passes %.1f mm from the expected point",
+					camera, h.ErrorMm, area, cfg.HitDetector.MinBlobArea, cfg.HitDetector.MaxBlobArea, axisDistance(t, store, camera, axis, want))
 				if area >= cfg.HitDetector.MinBlobArea && area <= cfg.HitDetector.MaxBlobArea {
 					candidates = append(candidates, types.CandidateHit{Camera: camera, Axis: axis})
 				}
@@ -83,6 +88,7 @@ func TestImageCases(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Combine() error = %v", err)
 			}
+			t.Logf("hit at (%.1f, %.1f) mm, %.1f mm from the expected point", got.X, got.Y, math.Hypot(got.X-want.X, got.Y-want.Y))
 			if d := math.Hypot(got.X-want.X, got.Y-want.Y); d > want.ToleranceMm {
 				t.Errorf("hit at (%.1f, %.1f) mm, want (%.1f, %.1f) ± %.1f mm (off by %.1f mm)", got.X, got.Y, want.X, want.Y, want.ToleranceMm, d)
 			}
@@ -164,13 +170,25 @@ func TestCalibrateOnBoardPhotos(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			writeBoardDebug(t, filepath.Join(dir, "debug", string(camera)+"-board.png"), img, h)
+			writeBoardDebug(t, filepath.Join(dir, "debug", string(camera)+"-board.png"), img, h, false)
 			t.Logf("calibration error %.2f mm RMS", h.ErrorMm)
 			if h.ErrorMm > 1 {
 				t.Errorf("calibration error %.2f mm RMS, want <= 1 mm", h.ErrorMm)
 			}
 		})
 	}
+}
+
+// axisDistance is how far, on the board, the camera's projected axis passes
+// from the expected hit: tells which camera is off when the intersection is.
+func axisDistance(t *testing.T, store *calibration.Store, camera config.CameraID, axis types.Line, want expectedHit) float64 {
+	a, errA := store.Project(camera, axis.Point)
+	b, errB := store.Project(camera, types.Point2D{X: axis.Point.X + 50*axis.Dir.X, Y: axis.Point.Y + 50*axis.Dir.Y})
+	if errA != nil || errB != nil || (a == b) {
+		return math.NaN()
+	}
+	dx, dy := b.X-a.X, b.Y-a.Y
+	return math.Abs(dx*(want.Y-a.Y)-dy*(want.X-a.X)) / math.Hypot(dx, dy)
 }
 
 func readJSON(t *testing.T, path string, v any) {
@@ -184,6 +202,20 @@ func readJSON(t *testing.T, path string, v any) {
 	}
 }
 
+// readCaptureImage reads a photo scaled to the cameras' capture width, so pixel
+// thresholds (dart size, windows) mean what they mean on live frames.
+func readCaptureImage(t *testing.T, path string, width int) gocv.Mat {
+	t.Helper()
+	m := readImage(t, path)
+	if m.Cols() == width {
+		return m
+	}
+	defer m.Close()
+	scaled := gocv.NewMat()
+	gocv.Resize(m, &scaled, image.Pt(width, m.Rows()*width/m.Cols()), 0, 0, gocv.InterpolationArea)
+	return scaled
+}
+
 func readImage(t *testing.T, path string) gocv.Mat {
 	t.Helper()
 	m := gocv.IMRead(path, gocv.IMReadColor)
@@ -193,12 +225,15 @@ func readImage(t *testing.T, path string) gocv.Mat {
 	return m
 }
 
-// writeBoardDebug warps the reference image to a top-down view (1 px = 1 mm)
-// with the board's rings and wires drawn on top: they must line up with the
-// real ones if the calibration is right.
-func writeBoardDebug(t *testing.T, path string, reference gocv.Mat, h calibration.Homography) {
-	const size, c = 400, 200
-	toDebug := [3][3]float64{{1, 0, c}, {0, -1, c}, {0, 0, 1}} // board mm, y up → image px, y down
+// writeBoardDebug warps img to a top-down view (2 px = 1 mm, board centre in
+// the middle) with the board's rings and wires drawn on top: they must line up
+// with the real ones if the calibration is right. grid adds lines every 10 mm,
+// labelled every 50 mm, to read a dart tip's {x, y} (it lies on the board plane,
+// so the warp puts it at its true position).
+func writeBoardDebug(t *testing.T, path string, img gocv.Mat, h calibration.Homography, grid bool) {
+	const scale, half = 2, 200 // px per mm, mm shown on each side of the centre
+	const c = scale * half
+	toDebug := [3][3]float64{{scale, 0, c}, {0, -scale, c}, {0, 0, 1}} // board mm, y up → image px, y down
 	m := gocv.NewMatWithSize(3, 3, gocv.MatTypeCV64F)
 	defer m.Close()
 	for r := 0; r < 3; r++ {
@@ -210,26 +245,40 @@ func writeBoardDebug(t *testing.T, path string, reference gocv.Mat, h calibratio
 			m.SetDoubleAt(r, col, v)
 		}
 	}
+	toPx := func(mm float64) int { return int(math.Round(mm * scale)) }
 
 	out := gocv.NewMat()
 	defer out.Close()
-	gocv.WarpPerspective(reference, &out, m, image.Pt(size, size))
+	gocv.WarpPerspective(img, &out, m, image.Pt(2*c, 2*c))
+	if grid {
+		for mm := -half; mm <= half; mm += 10 {
+			col := color.RGBA{R: 90, G: 90, B: 90, A: 255}
+			if mm%50 == 0 {
+				col = color.RGBA{G: 200, B: 255, A: 255}
+				label := strconv.Itoa(mm)
+				gocv.PutText(&out, label, image.Pt(c+toPx(float64(mm))+3, c-4), gocv.FontHersheySimplex, 0.45, col, 1)
+				gocv.PutText(&out, label, image.Pt(c+4, c-toPx(float64(mm))-3), gocv.FontHersheySimplex, 0.45, col, 1)
+			}
+			gocv.Line(&out, image.Pt(c+toPx(float64(mm)), 0), image.Pt(c+toPx(float64(mm)), 2*c), col, 1)
+			gocv.Line(&out, image.Pt(0, c-toPx(float64(mm))), image.Pt(2*c, c-toPx(float64(mm))), col, 1)
+		}
+	}
 	for _, r := range []float64{6.35, 15.9, 99, 107, 162, 170} {
-		gocv.Circle(&out, image.Pt(c, c), int(math.Round(r)), red, 1)
+		gocv.Circle(&out, image.Pt(c, c), toPx(r), red, 1)
 	}
 	for k := 0; k < 20; k++ {
 		a := (9 + 18*float64(k)) * math.Pi / 180
-		gocv.Line(&out, image.Pt(c+int(15.9*math.Cos(a)), c-int(15.9*math.Sin(a))), image.Pt(c+int(170*math.Cos(a)), c-int(170*math.Sin(a))), red, 1)
+		gocv.Line(&out, image.Pt(c+toPx(15.9*math.Cos(a)), c-toPx(15.9*math.Sin(a))), image.Pt(c+toPx(170*math.Cos(a)), c-toPx(170*math.Sin(a))), red, 1)
 	}
 	writeImage(t, path, out)
 }
 
 // writeDartDebug paints the changed pixels and the fitted axis in red on the
-// current image.
+// current image, aligned onto the reference.
 func writeDartDebug(t *testing.T, path string, reference, current gocv.Mat, axis types.Line) {
-	out := current.Clone()
+	out := hitdetection.Align(reference, current) // the axis is in reference's pixels
 	defer out.Close()
-	mask := hitdetection.DiffMask(reference, current)
+	mask := hitdetection.DiffMask(reference, out)
 	defer mask.Close()
 	fill := gocv.NewMatWithSizeFromScalar(gocv.NewScalar(0, 0, 255, 0), out.Rows(), out.Cols(), gocv.MatTypeCV8UC3)
 	defer fill.Close()

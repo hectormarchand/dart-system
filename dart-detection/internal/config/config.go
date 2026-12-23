@@ -81,9 +81,11 @@ func Load() Config {
 		Capture:    CaptureConfig{Width: 800, Height: 600, FPS: 23},
 		StreamAddr: getEnv("STREAM_ADDR", ":8080"),
 		TwentyDirection: map[CameraID]image.Point{
-			CameraLeft:  image.Pt(1, 0),  // 20 is the rightmost red double
-			CameraTop:   image.Pt(0, -1), // 20 is the topmost red double
-			CameraRight: image.Pt(-1, 0), // 20 is the leftmost red double
+			// The side cameras see two red doubles almost symmetric about the horizontal;
+			// the 20 is the one ~10-20° below it, so point there, not straight sideways.
+			CameraLeft:  image.Pt(6, 1),  // right, ~10° down
+			CameraTop:   image.Pt(0, -1), // straight up
+			CameraRight: image.Pt(-3, 1), // left, ~18° down
 		},
 		// shortcut: thresholds guessed for 640x480 frames, tune them on real images.
 		HitDetector: HitDetectorConfig{
