@@ -37,6 +37,9 @@ jobs:
     runs-on: ubuntu-latest
     # Debian trixie ships OpenCV 4.10, the version gocv v0.39.0 targets.
     container: golang:1.27.2-trixie
+    env:
+      # The checkout isn't owned by the container's user, so git refuses it and VCS stamping fails.
+      GOFLAGS: -buildvcs=false
     steps:
       - uses: actions/checkout@v4
       - run: apt-get update && apt-get install -y --no-install-recommends libopencv-dev
