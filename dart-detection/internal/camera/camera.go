@@ -19,6 +19,9 @@ import (
 // before they get locked.
 const warmup = 2 * time.Second
 
+// readRetry is how long a camera may keep failing to read before it is stopped.
+const readRetry = 2 * time.Second
+
 // Camera reads frames from a single video source.
 type Camera interface {
 	ID() config.CameraID
@@ -133,15 +136,20 @@ func (c *v4l2Camera) Open() error {
 		log.Printf("camera %s: %dx%d not supported, using %dx%d", c.id, c.capture.Width, c.capture.Height, width, height)
 	}
 
-	// Keep a constant frame rate even when auto exposure wants longer exposures.
-	if err := setControls(c.device, control{cidExposureAutoPriority, 0}); err != nil {
+	// Back to auto first: a previous run left the camera locked, maybe on a dark setting (kept until unplugged).
+	// Dynamic framerate off: keep a constant frame rate even when auto exposure wants longer exposures.
+	if err := setControls(c.device,
+		control{cidExposureAuto, exposureAperturePriority},
+		control{cidExposureAutoPriority, 0},
+		control{cidAutoWhiteBalance, 1},
+		control{cidFocusAuto, 1},
+	); err != nil {
 		log.Printf("camera %s: %v", c.id, err)
 	}
 	for start := time.Now(); time.Since(start) < warmup; {
 		video.Grab(1)
 	}
-	// shortcut: assumes the camera keeps the exposure auto mode settled on when switched to manual (UVC usually does);
-	// set exposure_time_absolute explicitly if real cameras reset to their default.
+	target := c.brightness()
 	if err := setControls(c.device,
 		control{cidExposureAuto, exposureManual},
 		control{cidAutoWhiteBalance, 0},
@@ -149,14 +157,58 @@ func (c *v4l2Camera) Open() error {
 	); err != nil {
 		log.Printf("camera %s: locking exposure: %v", c.id, err)
 	}
+	// Switched to manual, UVC cameras apply their stored exposure, not the one auto settled on, and can't report
+	// the auto one: binary search the exposure giving the brightness auto reached (brightness grows with exposure).
+	lo, hi := int32(1), int32(10000/c.capture.FPS) // longest exposure that holds the frame rate
+	if err := setControls(c.device, control{cidExposureAbsolute, hi}); err != nil {
+		log.Printf("camera %s: setting exposure: %v", c.id, err)
+	}
+	// Some cameras (0bdc:8088) add a gain in auto that manual can't: even 1 s of exposure stays darker.
+	if max := c.brightness(); max < 0.9*target {
+		if err := setControls(c.device, control{cidExposureAuto, exposureAperturePriority}); err != nil {
+			log.Printf("camera %s: %v", c.id, err)
+		}
+		log.Printf("camera %s: manual exposure too dark (brightness %.0f, auto %.0f), keeping auto exposure", c.id, max, target)
+		log.Printf("camera %s: %s opened at %dx%d", c.id, c.device, width, height)
+		return nil
+	}
+	for lo < hi {
+		mid := (lo + hi) / 2
+		if err := setControls(c.device, control{cidExposureAbsolute, mid}); err != nil {
+			log.Printf("camera %s: setting exposure: %v", c.id, err)
+			break
+		}
+		if c.brightness() < target {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	if err := setControls(c.device, control{cidExposureAbsolute, lo}); err != nil {
+		log.Printf("camera %s: setting exposure: %v", c.id, err)
+	}
+	log.Printf("camera %s: exposure locked at %.1f ms (brightness %.0f)", c.id, float64(lo)/10, target)
 	log.Printf("camera %s: %s opened at %dx%d", c.id, c.device, width, height)
 	return nil
+}
+
+// brightness is the mean grey level of a fresh frame, a few frames after a control change.
+func (c *v4l2Camera) brightness() float64 {
+	c.video.Grab(3)
+	mat := gocv.NewMat()
+	defer mat.Close()
+	if !c.video.Read(&mat) || mat.Empty() {
+		return 0
+	}
+	m := mat.Mean()
+	return (m.Val1 + m.Val2 + m.Val3) / 3
 }
 
 // Read decodes the next frame, skipping (without decoding) frames that
 // arrive faster than capture.FPS.
 func (c *v4l2Camera) Read(ctx context.Context) (types.Frame, error) {
 	interval := time.Duration(float64(time.Second) / c.capture.FPS)
+	var failedSince time.Time
 	for {
 		if err := ctx.Err(); err != nil {
 			return types.Frame{}, err
@@ -170,7 +222,14 @@ func (c *v4l2Camera) Read(ctx context.Context) (types.Frame, error) {
 		mat := gocv.NewMat()
 		if !c.video.Read(&mat) || mat.Empty() {
 			mat.Close()
-			return types.Frame{}, fmt.Errorf("reading %s failed", c.device)
+			// A USB camera can drop a frame now and then: only give up once it keeps failing.
+			if failedSince.IsZero() {
+				failedSince = now
+			}
+			if time.Since(failedSince) < readRetry {
+				continue
+			}
+			return types.Frame{}, fmt.Errorf("reading %s failed for %s", c.device, readRetry)
 		}
 		// After a stall, restart the schedule instead of bursting to catch up.
 		if c.due.Before(now.Add(-interval)) {

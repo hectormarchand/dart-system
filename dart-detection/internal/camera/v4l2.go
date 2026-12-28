@@ -13,11 +13,13 @@ const (
 	vidiocSCtrl = 0xc008561c
 
 	cidExposureAuto         = 0x009a0901
+	cidExposureAbsolute     = 0x009a0902 // in 100 µs
 	cidExposureAutoPriority = 0x009a0903 // "dynamic framerate": longer exposures lower the fps
 	cidAutoWhiteBalance     = 0x0098090c
 	cidFocusAuto            = 0x009a090c
 
-	exposureManual = 1
+	exposureManual           = 1
+	exposureAperturePriority = 3 // the UVC "auto" mode: exposure time auto, iris fixed
 )
 
 type control struct {

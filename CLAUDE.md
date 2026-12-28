@@ -163,8 +163,12 @@ a camera's frames are first used to calibrate it (until it succeeds), then go to
   via `Flush`); `Combine` projects each axis on the board plane and returns their least-squares intersection.
 - `camera` — one goroutine per V4L2 camera (gocv), merged into `Manager.Frames`. Asks 800×600 MJPEG at 23 fps
   (`config.Capture`; a camera without that mode gives its closest one, logged), skips extra frames without
-  decoding them, disables dynamic framerate, then locks exposure/white balance/focus after a 2 s warm-up
-  (`ioctl` `VIDIOC_S_CTRL`). A camera that fails to open is skipped; fewer than 2 → exit.
+  decoding them, puts exposure/white balance/focus back to auto (a previous run left them locked), disables
+  dynamic framerate, then after a 2 s warm-up locks them (`ioctl` `VIDIOC_S_CTRL`). Switched to manual, UVC
+  cameras apply their stored exposure and can't report the auto one (a camera went black): `exposure_time_absolute`
+  is binary-searched until the frame's mean grey matches the auto one (~1.5 s more). The Pi's cameras (`0bdc:8088`)
+  add a hidden gain in auto: even 1 s of manual exposure stays darker, so they keep auto exposure (logged).
+  A camera that fails to open is skipped; fewer than 2 → exit. A read failing for 2 s stops the camera.
 - `streaming` — `GET /stream/{camera}` MJPEG; JPEG encoded only while that camera has a viewer, slow viewers
   drop frames. The pipeline closes each frame's `Mat` after detection and streaming.
 - `hitsender` — hits: `Queue` (non-blocking, called by the frame loop) → `Run` goroutine posts them one at a time
@@ -231,6 +235,6 @@ nginx proxies `/stream/` to it, resolved per request so the UI still starts when
       and didn't help on `20-simple`.
 - [ ] Restrict the diff to the board area (ROI from the homography) to ignore changes around the board.
 - [ ] Recalibration trigger (endpoint or button) if a camera moves; today calibration happens once at start-up.
-- [ ] Check on the Pi's cameras that switching auto exposure to manual keeps the settled exposure (else set
-      `exposure_time_absolute` explicitly), and which mode they give for 800×600.
+- [ ] The Pi's cameras run in auto exposure: check that lighting changes don't trigger false "darts removed"
+      new references (whole-image diff).
 - [ ] Measure CPU per frame on the Pi before tuning resolution/fps.

@@ -10,7 +10,7 @@ import (
 )
 
 // TestV4L2Camera_RealDevice needs a camera: CAMERA_DEVICE=/dev/video0 go test ./internal/camera/ -run RealDevice -v
-// It leaves the camera's exposure, white balance and focus locked (until unplugged or reset with v4l2-ctl).
+// It leaves the camera's exposure, white balance and focus locked (until unplugged, the next Open or reset with v4l2-ctl).
 func TestV4L2Camera_RealDevice(t *testing.T) {
 	device := os.Getenv("CAMERA_DEVICE")
 	if device == "" {
