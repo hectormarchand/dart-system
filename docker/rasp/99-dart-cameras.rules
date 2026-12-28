@@ -1,0 +1,7 @@
+# Installed on the Pi by deploy-to-rasp.sh into /etc/udev/rules.d/.
+# Same-model cameras have no distinct serial: name them by USB port. With a camera plugged:
+#   udevadm info -q property -n /dev/video0 | grep ID_PATH=
+# index 0 = the capture node (each UVC camera also exposes a metadata node).
+SUBSYSTEM=="video4linux", ATTR{index}=="0", ENV{ID_PATH}=="platform-xhci-hcd.0-usb-0:1:1.0", SYMLINK+="video-dart-left"
+SUBSYSTEM=="video4linux", ATTR{index}=="0", ENV{ID_PATH}=="platform-xhci-hcd.1-usb-0:1:1.0", SYMLINK+="video-dart-top"
+SUBSYSTEM=="video4linux", ATTR{index}=="0", ENV{ID_PATH}=="platform-xhci-hcd.0-usb-0:2:1.0", SYMLINK+="video-dart-right"

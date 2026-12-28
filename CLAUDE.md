@@ -191,9 +191,16 @@ a camera's frames are first used to calibrate it (until it succeeds), then go to
 ## Deployment
 
 `docker/rasp/docker-compose.yml` runs `backend`, `frontend`, `detection` on the Pi, cameras bind-mounted
-at `/dev/video-dart-{left,top,right}` (udev rules on the Pi), frontend on port 80. `deploy-to-rasp.sh` uses a
-`rasp` Docker context on `192.168.1.24:2375`. `backend` and `frontend` build from the repo root with the
-Dockerfiles in `docker/rasp/` (root `.dockerignore` keeps `node_modules`/`.git` out of the context). The SQLite
+at `/dev/video-dart-{left,top,right}` (udev rule `docker/rasp/99-dart-cameras.rules`, by USB port, installed on the Pi by the deploy script), frontend on port 80. Docker rather than Podman
+or bare OS: same speed (containers aren't emulated), OpenCV 4.10 pinned by the image whatever the Pi's OS; Podman
+would only save the daemon's ~50-100 MB.
+
+`./deploy-to-rasp.sh` (`RASP_SSH`, default `hector@192.168.1.24`) installs that udev rule if it changed (sudo on the Pi), points a `rasp` Docker context at the Pi over SSH
+and runs `compose up -d --build --remove-orphans` there: images build on the Pi (first time long, mainly
+OpenCV; then cached). Pi setup, once: SSH key login (`ssh-copy-id`), that user in the `docker` group, and no
+Docker TCP listener (the old setup exposed an unauthenticated `tcp://…:2375`, i.e. root for anyone on the LAN).
+`backend` and `frontend` build from the repo root with the Dockerfiles in `docker/rasp/` (root `.dockerignore`
+keeps `node_modules`/`.git`/test photos out of the context). The SQLite
 file lives in the `dart-data` volume (`/data/dart.db`). `detection` builds with `docker/rasp/detection/Dockerfile`
 (Debian trixie + OpenCV 4.10; distroless `cc-debian13:nonroot` runtime with only the shared libraries the
 binary links, ~560 MB, mostly OpenCV's Debian deps: Qt, GDAL, ffmpeg; `group_add: 44` for the cameras);

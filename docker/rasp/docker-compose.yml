@@ -3,7 +3,7 @@ services:
     build:
       context: ../..
       dockerfile: docker/rasp/backend/Dockerfile
-    container_name: dart-system-backend-prod
+    container_name: dart-system-backend
     restart: unless-stopped
     volumes:
       - dart-data:/data
@@ -12,7 +12,7 @@ services:
     build:
       context: ../..
       dockerfile: docker/rasp/frontend/Dockerfile
-    container_name: dart-system-frontend-prod
+    container_name: dart-system-frontend
     restart: unless-stopped
     ports:
       - "80:80"
@@ -23,7 +23,7 @@ services:
     build:
       context: ../..
       dockerfile: docker/rasp/detection/Dockerfile
-    container_name: dart-system-detection-prod
+    container_name: dart-system-detection
     restart: unless-stopped
     environment:
       - BACKEND_URL=http://backend:3000
